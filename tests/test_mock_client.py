@@ -10,6 +10,7 @@ import sys
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
 
@@ -92,10 +93,13 @@ class TestMockEngine(unittest.TestCase):
         total_win_minor = parse_minor(last_reply["free_spin"]["total_win"])
         self.assertEqual(self.member["balance_minor"], bal_start - 100 + total_win_minor)
 
-        # 整局明细应包含 1 + awarded 条单转快照
+        # 整局明细应包含 1 + awarded 条单转快照，且包含投注前/结算后余额字段
         st_det, body_det = self.engine.handle_bet_detail(self.member, {"order_id": [d["order_id"]]})
         self.assertEqual(st_det, 200)
-        self.assertEqual(len(body_det["data"]["details"]), 1 + awarded)
+        details = body_det["data"]["details"]
+        self.assertEqual(len(details), 1 + awarded)
+        self.assertIn("balanceBefore", details[0]["snapshot"])
+        self.assertEqual(details[-1]["snapshot"]["balanceAfter"], last_reply["balance"])
 
     def test_cruise_2500x_cap_freeze_board(self) -> None:
         self.engine.handle_set_scenario({"scenario": "capped"})
@@ -123,7 +127,49 @@ class TestHTTPServerAndCLI(unittest.TestCase):
                 self.assertEqual(r.status, 200)
                 html = r.read().decode("utf-8")
                 self.assertIn("DPlay Mock 客户端", html)
-            # 2. 离线模拟 API 正常工作
+            # 2. 关键静态资源（JSON 树、零基础导览、动态玩法指南、逐路与 4 拍复盘、图标贴图）均可访问
+            for asset in ("/styles.css", "/json-inspector.js", "/onboarding-guide.js", "/rule-guide.js", "/replay-studio.js", "/app.js", "/symbols.png", "/favicon.svg"):
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{asset}") as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertGreater(len(r.read()), 0, msg=f"Empty asset: {asset}")
+            # 3. /meta 返回环境预设，/probe 可正常探测本机地址
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/meta") as r:
+                meta = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(meta["code"], "ok")
+                self.assertGreaterEqual(len(meta.get("env_presets", [])), 2)
+            probe_target = urllib.parse.quote(f"http://127.0.0.1:{port}/healthz", safe="")
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/probe?target={probe_target}&insecure=1") as r:
+                pr = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(pr["data"]["reachable"])
+                self.assertEqual(pr["data"]["status"], 200)
+            # 4. 离线大厅账号接口（注册 -> 登录 -> 上分 -> 下分 -> 刷新令牌）全链路可用
+            def post_json(path: str, payload: dict, headers: dict | None = None):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}",
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json", **(headers or {})},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8"))
+
+            st_r, body_r = post_json("/mock-api/api/member/register", {"merchant": "demo", "member": "newbie01", "password": "secret123", "currency": "SC"})
+            self.assertEqual(st_r, 200)
+            self.assertEqual(body_r["data"]["member"], "newbie01")
+            st_l, body_l = post_json("/mock-api/api/member/login", {"merchant": "demo", "member": "newbie01", "password": "secret123"})
+            self.assertEqual(st_l, 200)
+            tok = body_l["data"]["access_token"]
+            auth_h = {"Authorization": f"Bearer {tok}"}
+            st_a, body_a = post_json("/mock-api/api/member/account/add", {"request_id": "adj-add-1", "amount": "500.00"}, auth_h)
+            self.assertEqual(st_a, 200)
+            self.assertEqual(body_a["data"]["balance"], "10500.00")
+            st_d, body_d = post_json("/mock-api/api/member/account/del", {"request_id": "adj-del-1", "amount": "100.00"}, auth_h)
+            self.assertEqual(st_d, 200)
+            self.assertEqual(body_d["data"]["balance"], "10400.00")
+            st_rf, body_rf = post_json("/mock-api/api/member/refresh", {}, auth_h)
+            self.assertEqual(st_rf, 200)
+            self.assertTrue(body_rf["data"]["access_token"])
+            # 5. 离线模拟 API 正常工作
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/mock-api/api/lobby/games") as r:
                 data = json.loads(r.read().decode("utf-8"))
                 self.assertEqual(data["code"], "ok")

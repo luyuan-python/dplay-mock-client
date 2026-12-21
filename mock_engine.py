@@ -373,6 +373,78 @@ class MockEngine:
             self.tokens[tok] = target["member_id"]
             return self.ok({"access_token": tok, "member": target["member"], "currency": target["currency"]})
 
+    def handle_register(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        with self._lock:
+            member_name = str(body.get("member", "")).strip()
+            merchant = str(body.get("merchant", "demo")).strip() or "demo"
+            password = str(body.get("password", "")).strip()
+            currency = str(body.get("currency", "SC")).strip().upper() or "SC"
+            if len(member_name) < 4 or len(member_name) > 20 or len(password) < 6 or currency not in ("SC", "GC"):
+                return self.fail(400, "invalid_request", "注册参数不合法（用户名 4~20 位、密码 ≥6 位、币种 SC/GC）")
+            for m in self.members.values():
+                if m["member"] == member_name and m["merchant"] == merchant:
+                    return self.fail(409, "member_exists", "该会员账号已存在")
+            new_id = max(self.members.keys(), default=0) + 1
+            self.members[new_id] = {
+                "member_id": new_id,
+                "member": member_name,
+                "merchant": merchant,
+                "currency": currency,
+                "balance_minor": 1000000,
+                "status": "active",
+            }
+            return self.ok({
+                "member_id": new_id,
+                "member": member_name,
+                "merchant": merchant,
+                "currency": currency,
+                "balance": "10000.00",
+            })
+
+    def handle_refresh(self, member: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        with self._lock:
+            tok = "mock-" + secrets.token_urlsafe(24)
+            self.tokens[tok] = member["member_id"]
+            return self.ok({"access_token": tok, "member": member["member"], "currency": member["currency"]})
+
+    def handle_member_adjust(self, member: Dict[str, Any], action: str, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+        with self._lock:
+            req_id = str(body.get("request_id", f"adj-{now_ms()}")).strip()
+            if not req_id:
+                return self.fail(400, "invalid_request", "request_id 不能为空")
+            if req_id in self.add_requests:
+                return self.ok({
+                    "member_id": member["member_id"],
+                    "balance": format_minor(self.add_requests[req_id]),
+                    "request_id": req_id,
+                })
+            if action == "del-all":
+                delta = -member["balance_minor"]
+                if delta == 0:
+                    return self.fail(400, "insufficient_balance", "余额已为 0.00，无可下分金额")
+                member["balance_minor"] = 0
+            else:
+                try:
+                    amount_minor = parse_minor(str(body.get("amount", "0")))
+                except Exception:
+                    return self.fail(400, "bad_request", "金额格式非法")
+                if amount_minor <= 0:
+                    return self.fail(400, "bad_request", "变动金额必须大于 0")
+                if action == "add":
+                    member["balance_minor"] += amount_minor
+                elif action == "del":
+                    if member["balance_minor"] < amount_minor:
+                        return self.fail(402, "insufficient_balance", "余额不足，无法下分")
+                    member["balance_minor"] -= amount_minor
+                else:
+                    return self.fail(404, "not_found", "未知资金操作")
+            self.add_requests[req_id] = member["balance_minor"]
+            return self.ok({
+                "member_id": member["member_id"],
+                "balance": format_minor(member["balance_minor"]),
+                "request_id": req_id,
+            })
+
     def handle_account_add(self, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         with self._lock:
             try:
@@ -742,6 +814,7 @@ class MockEngine:
             })
 
         # 账务结算
+        balance_before_minor = member["balance_minor"]
         member["balance_minor"] = member["balance_minor"] - bet_minor + total_win_minor
         server_order_id = f"R{member['member_id']}-{client_order_id}"
         ts_str = now_rfc3339()
@@ -801,6 +874,8 @@ class MockEngine:
                 },
                 "winCoins": total_win_coins,
                 "win": format_minor(total_win_minor),
+                "balanceBefore": format_minor(balance_before_minor),
+                "balanceAfter": format_minor(member["balance_minor"]),
                 "spin": {
                     "attempts": 1,
                     "initial": {"top_board": initial_top, "mid_board": initial_mid},
@@ -1064,6 +1139,7 @@ class MockEngine:
             is_last = active_fs["remaining_spins"] == 0
             total_win_minor = active_fs["base_win_minor"] + active_fs["free_win_minor"]
 
+            balance_before_minor = member["balance_minor"]
             if is_last:
                 member["balance_minor"] += total_win_minor
 
@@ -1124,6 +1200,7 @@ class MockEngine:
                     },
                     "winCoins": res["win_coins"],
                     "win": format_minor(res["win_minor"]),
+                    "balanceBefore": format_minor(balance_before_minor),
                     "balanceAfter": format_minor(member["balance_minor"]),
                     "freeSpin": {
                         "active": not is_last,
@@ -1187,6 +1264,7 @@ class MockEngine:
         self.next_order_seq += 1
 
         # 扣款；未触发免费局时立即派奖，触发免费局时暂扣本金待末转合并派奖
+        balance_before_minor = member["balance_minor"]
         member["balance_minor"] -= bet_minor
         if awarded == 0:
             member["balance_minor"] += res["win_minor"]
@@ -1227,6 +1305,7 @@ class MockEngine:
             },
             "winCoins": res["win_coins"],
             "win": format_minor(res["win_minor"]),
+            "balanceBefore": format_minor(balance_before_minor),
             "balanceAfter": format_minor(member["balance_minor"]),
             "spin": {
                 "attempts": 1,

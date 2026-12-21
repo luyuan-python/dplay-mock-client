@@ -26,7 +26,50 @@ from typing import Any, Dict, Optional, Tuple
 
 from mock_engine import MockEngine
 
-WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+WEB_DIR = os.path.join(ROOT_DIR, "web")
+LOCAL_ENV_PATH = os.path.join(ROOT_DIR, "env.local.json")
+
+
+def load_env_presets(default_api_base: str) -> list:
+    presets = [
+        {
+            "id": "offline",
+            "name": "🧪 离线模拟（内置引擎）",
+            "mode": "offline",
+            "default_auth": "dev",
+            "insecure": True,
+            "api_svc": "",
+            "api_admin": "",
+            "admin_web": "",
+            "lobby_web": "",
+            "fe_game": "",
+            "fe_game_path": "",
+        },
+        {
+            "id": "local",
+            "name": "💻 本机后端 (127.0.0.1:8090)",
+            "mode": "real",
+            "default_auth": "dev",
+            "insecure": True,
+            "api_svc": default_api_base,
+            "api_admin": "http://127.0.0.1:8090",
+            "admin_web": "http://127.0.0.1:5173",
+            "lobby_web": "http://127.0.0.1:8310",
+            "fe_game": "http://127.0.0.1:7456",
+            "fe_game_path": "/",
+        },
+    ]
+    if os.path.isfile(LOCAL_ENV_PATH):
+        try:
+            with open(LOCAL_ENV_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for item in data.get("env_presets", []):
+                if isinstance(item, dict) and item.get("id"):
+                    presets.append(item)
+        except Exception as e:
+            sys.stderr.write(f"[dplay-mock-client] failed to load env.local.json: {e}\n")
+    return presets
 
 
 def make_handler(engine: MockEngine, default_api_base: str):
@@ -103,7 +146,12 @@ def make_handler(engine: MockEngine, default_api_base: str):
                     "default_api_base": default_api_base,
                     "voyage_config_source": engine.voyage_cfg_source,
                     "cruise_config_source": engine.cruise_cfg_source,
+                    "env_presets": load_env_presets(default_api_base),
                 })
+                return
+
+            if path == "/probe":
+                self._handle_probe(query)
                 return
 
             if path == "/proxy":
@@ -144,6 +192,13 @@ def make_handler(engine: MockEngine, default_api_base: str):
                 except Exception:
                     payload = {}
                 status, body_obj = engine.handle_login(payload)
+            elif subpath == "/api/member/register" and method == "POST":
+                raw = self._read_body()
+                try:
+                    payload = json.loads(raw.decode("utf-8")) if raw else {}
+                except Exception:
+                    payload = {}
+                status, body_obj = engine.handle_register(payload)
             elif subpath == "/api/member/logout" and method == "POST":
                 status, body_obj = engine.ok(None)
             elif subpath == "/core/account/add" and method == "POST":
@@ -166,6 +221,16 @@ def make_handler(engine: MockEngine, default_api_base: str):
                     status, body_obj = auth_err
                 elif subpath == "/api/member/account" and method == "GET":
                     status, body_obj = engine.handle_member_account(member)  # type: ignore[arg-type]
+                elif subpath == "/api/member/refresh" and method == "POST":
+                    status, body_obj = engine.handle_refresh(member)  # type: ignore[arg-type]
+                elif subpath in ("/api/member/account/add", "/api/member/account/del", "/api/member/account/del-all") and method == "POST":
+                    raw = self._read_body()
+                    try:
+                        payload = json.loads(raw.decode("utf-8")) if raw else {}
+                    except Exception:
+                        payload = {}
+                    action = subpath.rsplit("/", 1)[-1]
+                    status, body_obj = engine.handle_member_adjust(member, action, payload)  # type: ignore[arg-type]
                 elif subpath == "/api/game/history" and method == "GET":
                     status, body_obj = engine.handle_history(member, query)  # type: ignore[arg-type]
                 elif subpath == "/api/bet/detail" and method == "GET":
@@ -204,6 +269,60 @@ def make_handler(engine: MockEngine, default_api_base: str):
 
             dur_ms = int((time.monotonic() - start) * 1000)
             self._send_json(status, body_obj, trace_id=trace_id, extra_headers={"X-Proxy-Duration-Ms": str(dur_ms)})
+
+        # --------------------------------------------------------------
+        # 1.5 多域名服务连通性探测 (/probe?target=https://...&insecure=1)
+        # --------------------------------------------------------------
+        def _handle_probe(self, query: Dict[str, Any]) -> None:
+            targets = query.get("target", [])
+            target = targets[0].strip() if targets else ""
+            if not target or not (target.startswith("http://") or target.startswith("https://")):
+                self._send_json(400, {"code": "invalid_request", "msg": "target 必须为 http:// 或 https:// 地址"})
+                return
+            insecure = (query.get("insecure", ["1"])[0] or "1").strip() == "1"
+            ctx = ssl._create_unverified_context() if (insecure and target.startswith("https://")) else None
+            req = urllib.request.Request(target, headers={"Accept": "application/json, text/html, */*"}, method="GET")
+            start = time.monotonic()
+            try:
+                with urllib.request.urlopen(req, timeout=8, context=ctx) as resp:
+                    preview = resp.read(512).decode("utf-8", errors="replace")
+                    dur_ms = int((time.monotonic() - start) * 1000)
+                    self._send_json(200, {
+                        "code": "ok",
+                        "data": {
+                            "reachable": True,
+                            "status": resp.getcode() or 200,
+                            "duration_ms": dur_ms,
+                            "content_type": resp.headers.get("Content-Type", ""),
+                            "url": target,
+                            "preview": preview[:160],
+                        },
+                    })
+            except urllib.error.HTTPError as e:
+                dur_ms = int((time.monotonic() - start) * 1000)
+                self._send_json(200, {
+                    "code": "ok",
+                    "data": {
+                        "reachable": True,
+                        "status": e.code,
+                        "duration_ms": dur_ms,
+                        "content_type": e.headers.get("Content-Type", "") if e.headers else "",
+                        "url": target,
+                        "preview": f"HTTP {e.code} {e.reason}",
+                    },
+                })
+            except Exception as e:
+                dur_ms = int((time.monotonic() - start) * 1000)
+                self._send_json(200, {
+                    "code": "ok",
+                    "data": {
+                        "reachable": False,
+                        "status": 0,
+                        "duration_ms": dur_ms,
+                        "url": target,
+                        "error": str(e),
+                    },
+                })
 
         # --------------------------------------------------------------
         # 2. 真实后端透明代理 (/proxy?target=...)

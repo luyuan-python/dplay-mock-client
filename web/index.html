@@ -4,9 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DPlay Mock 客户端 · 可视化调试端 & 大厅联调承接页</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
-<body>
+<body data-theme="dark">
   <div class="app-shell">
     <!-- 顶部栏：产品名 + 视角切换 + 快速引导 -->
     <header class="topbar">
@@ -18,10 +19,21 @@
         </div>
       </div>
 
-      <div class="view-switcher" role="group" aria-label="界面视角切换">
-        <button class="seg-btn active" data-view="both" title="左右同时看：左边玩游戏+大白话算账，右边看原始接口数据">🌟 双视角对照</button>
-        <button class="seg-btn" data-view="plain" title="隐藏代码和 JSON，只看游戏盘面、中文规则和账单">🧭 小白/策划视角</button>
-        <button class="seg-btn" data-view="dev" title="突出协议日志、原始 JSON、TraceId、curl 和异常演练工具">💻 程序员视角</button>
+      <div class="topbar-controls">
+        <div class="view-switcher" role="group" aria-label="界面视角切换">
+          <button class="seg-btn active" data-view="both" title="左右同时看：左边玩游戏+大白话算账，右边看原始接口数据">🌟 双视角对照</button>
+          <button class="seg-btn" data-view="plain" title="隐藏代码和 JSON，只看游戏盘面、中文规则和账单">🧭 小白/策划视角</button>
+          <button class="seg-btn" data-view="dev" title="突出协议日志、原始 JSON、TraceId、curl 和异常演练工具">💻 程序员视角</button>
+        </div>
+
+        <div class="view-switcher" role="group" aria-label="图标风格切换">
+          <button class="seg-btn icon-mode-btn active" data-icon-mode="emoji" title="与 dplay-admin-webapp 同步的 22 款游戏图标与专属渐变色块">✨ 原版图标</button>
+          <button class="seg-btn icon-mode-btn" data-icon-mode="sprite" title="使用 dplay-admin-webapp 的 symbols.png 财神美术贴图">🖼 财神贴图</button>
+        </div>
+
+        <button id="btn-onboarding-guide" class="btn btn-primary btn-sm" title="零基础必看：5大服务架构图 + 7步全链路流程 + 黑话词典 + 报错急救表">🧭 零基础导览</button>
+        <button id="btn-rule-guide" class="btn btn-warn btn-sm" title="打开双游戏 8 幕交互式动态玩法指南（含大白话与接口字段对照）">🎬 动态玩法指南</button>
+        <button id="btn-theme-toggle" class="btn btn-ghost btn-sm" title="切换深色 / 浅色模式">☀️ 切浅色</button>
       </div>
     </header>
 
@@ -46,6 +58,87 @@
 
     <!-- 连接与身份配置条 -->
     <section class="card config-bar">
+      <!-- 环境一键切换条（离线模拟 / 本机后端 / 开发服 5 域名 / 自定义） -->
+      <div class="env-preset-bar">
+        <span class="env-preset-label">🌍 联调环境：</span>
+        <div id="env-preset-pills" class="env-preset-pills"></div>
+        <div class="btn-group" style="margin-left:auto;">
+          <button id="btn-toggle-domains" class="btn btn-ghost btn-sm" title="展开/收起 5 大联调域名配置与一键连通性探测">🌐 5 域名面板</button>
+          <button id="btn-probe-domains" class="btn btn-secondary btn-sm hidden" title="并行通过本地代理探测业务API/管理端API/管理端/大厅/游戏H5连通性与延迟">🩺 一键探测 5 域名</button>
+        </div>
+      </div>
+
+      <!-- 5 大联调域名工作台（切到开发服/本机/自定义或手动展开时显示） -->
+      <div id="env-domains-panel" class="env-domains-panel hidden">
+        <div class="env-domain-grid">
+          <div class="env-domain-card">
+            <div class="env-domain-head">
+              <strong>🔌 业务 API 域名</strong>
+              <span id="probe-api_svc" class="probe-badge">未探测</span>
+            </div>
+            <div class="env-domain-input-row">
+              <input id="inp-env-api-svc" type="text" placeholder="https://api-svc.example.com" />
+              <button type="button" class="btn btn-ghost btn-sm" data-probe-key="api_svc" title="探测 GET /api/lobby/games">测</button>
+            </div>
+            <div class="env-domain-hint">玩家游戏、大厅目录、登录与历史接口目标</div>
+          </div>
+
+          <div class="env-domain-card">
+            <div class="env-domain-head">
+              <strong>🛠 管理端 API 域名</strong>
+              <span id="probe-api_admin" class="probe-badge">未探测</span>
+            </div>
+            <div class="env-domain-input-row">
+              <input id="inp-env-api-admin" type="text" placeholder="https://api-admin.example.com" />
+              <button type="button" class="btn btn-ghost btn-sm" data-probe-key="api_admin" title="探测管理端 API 连通性">测</button>
+            </div>
+            <div class="env-domain-hint">运营后台 API（支持一键连通性探测）</div>
+          </div>
+
+          <div class="env-domain-card">
+            <div class="env-domain-head">
+              <strong>📊 管理端 Web</strong>
+              <span id="probe-admin_web" class="probe-badge">未探测</span>
+            </div>
+            <div class="env-domain-input-row">
+              <input id="inp-env-admin-web" type="text" placeholder="https://admin.example.com" />
+              <button type="button" class="btn btn-ghost btn-sm" data-open-key="admin_web">打开 ↗</button>
+            </div>
+            <div class="env-domain-hint">运营后台页面快捷直达</div>
+          </div>
+
+          <div class="env-domain-card">
+            <div class="env-domain-head">
+              <strong>🏛 大厅 Web</strong>
+              <span id="probe-lobby_web" class="probe-badge">未探测</span>
+            </div>
+            <div class="env-domain-input-row">
+              <input id="inp-env-lobby-web" type="text" placeholder="https://lobby.example.com" />
+              <button type="button" class="btn btn-ghost btn-sm" data-open-key="lobby_web">打开 ↗</button>
+            </div>
+            <div class="env-domain-hint">真实玩家大厅入口（可作返回大厅链接）</div>
+          </div>
+
+          <div class="env-domain-card">
+            <div class="env-domain-head">
+              <strong>🎮 游戏前端 H5</strong>
+              <span id="probe-fe_game" class="probe-badge">未探测</span>
+            </div>
+            <div class="env-domain-input-row">
+              <input id="inp-env-fe-game" type="text" placeholder="https://fe.example.com" />
+              <button type="button" class="btn btn-warn btn-sm" id="btn-open-fe-token" title="携带当前 access_token 打开游戏前端 H5">带令牌打开 ↗</button>
+            </div>
+            <div class="env-domain-hint">支持自动拼 <code>?access_token=...</code> 跳转测试</div>
+          </div>
+        </div>
+        <div class="env-domain-footer">
+          <span class="muted small">提示：所有真实后端请求均经本机 <code>/proxy</code> 转发，自动解决浏览器 CORS 跨域与测试服自签证书问题。</span>
+          <div class="btn-group">
+            <button id="btn-save-custom-env" class="btn btn-ghost btn-sm">💾 保存为自定义环境</button>
+          </div>
+        </div>
+      </div>
+
       <div class="config-row">
         <div class="field">
           <label>运行模式</label>
@@ -56,8 +149,8 @@
         </div>
 
         <div class="field real-only hidden" id="wrap-api-base">
-          <label>真实后端地址</label>
-          <input id="inp-api-base" type="text" value="http://127.0.0.1:8090" placeholder="例如 http://127.0.0.1:8090 或 https://测试服" />
+          <label>当前业务 API 域名（api-svc）</label>
+          <input id="inp-api-base" type="text" value="http://127.0.0.1:8090" placeholder="例如 http://127.0.0.1:8090 或 https://api-svc..." />
         </div>
 
         <div class="field">
@@ -65,7 +158,7 @@
           <select id="sel-auth-type">
             <option value="dev">演示会员免登（X-Dplay-Member-Id）</option>
             <option value="token">大厅令牌（URL ?access_token=...）</option>
-            <option value="login">账号密码登录（/api/member/login）</option>
+            <option value="login">账号密码登录 / 注册（/api/member/login）</option>
           </select>
         </div>
 
@@ -86,38 +179,84 @@
         </div>
 
         <div class="field auth-login hidden" id="wrap-login">
-          <label>商户 / 账号 / 密码</label>
+          <label>商户 / 账号 / 密码（开发服登录或新注册）</label>
           <div class="inline-inputs">
             <input id="inp-merchant" type="text" value="demo" placeholder="商户" />
             <input id="inp-username" type="text" value="demo001" placeholder="会员名" />
             <input id="inp-password" type="password" value="demo-password" placeholder="密码" />
             <button id="btn-login" class="btn btn-primary btn-sm">登录</button>
+            <button id="btn-register" class="btn btn-secondary btn-sm" title="调用 POST /api/member/register 注册新号并自动登录">注册</button>
+            <button id="btn-refresh-token" class="btn btn-ghost btn-sm" title="调用 POST /api/member/refresh 刷新令牌">续期</button>
+            <button id="btn-logout" class="btn btn-ghost btn-sm" title="调用 POST /api/member/logout 登出">登出</button>
           </div>
         </div>
 
         <div class="field field-compact">
           <label>快捷操作</label>
           <div class="btn-group">
+            <button id="btn-open-lobby" class="btn btn-warn btn-sm" title="切换到可视化游戏大厅并拉取 GET /api/lobby/games">🏛 进入大厅</button>
             <button id="btn-refresh-lobby" class="btn btn-secondary btn-sm">刷新大厅与余额</button>
-            <button id="btn-topup" class="btn btn-ghost btn-sm" title="离线模式或后端 -dev 模式下充值 1000.00">+1000 充值</button>
+            <button id="btn-topup" class="btn btn-ghost btn-sm" title="离线/本机走 /core/account/add，开发服登录后走 /api/member/account/add">+1000 上分</button>
             <button id="btn-sim-lobby-launch" class="btn btn-ghost btn-sm" title="模拟大厅带着 access_token 跳转进入游戏承接页">模拟大厅跳转 ↗</button>
           </div>
         </div>
       </div>
 
       <div class="config-subrow real-only hidden" id="wrap-real-opts">
-        <label class="checkbox-label">
-          <input id="chk-insecure" type="checkbox" checked />
-          允许测试服自签名 HTTPS 证书（联调内网“不安全”测试环境时勾选）
-        </label>
-        <span class="muted" id="meta-source-note"></span>
+        <div class="dev-howto-strip">
+          <strong>🚀 联调真实后端 3 步走：</strong>
+          <span>① 点右上角「🩺 一键探测 5 域名」确认通畅</span> →
+          <span>② 填商户/账号/密码点「登录」或「注册」拿令牌</span> →
+          <span>③ 点「🏛 游戏大厅」拉游戏列表进游戏测试</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;width:100%;flex-wrap:wrap;gap:8px;">
+          <label class="checkbox-label">
+            <input id="chk-insecure" type="checkbox" checked />
+            允许测试服自签名 HTTPS 证书（联调内网“不安全”测试环境时勾选）
+          </label>
+          <span class="muted" id="meta-source-note"></span>
+        </div>
       </div>
     </section>
 
     <!-- 主体双栏区 -->
     <main class="workspace" id="workspace">
-      <!-- 左栏：游戏选择、盘面、操作、大白话算账 -->
+      <!-- 左栏：大厅 / 游戏选择、盘面、操作、大白话算账 -->
       <section class="panel-main">
+        <!-- 主流程页签：🏛 进入大厅 vs 🎮 游戏测试台 -->
+        <div class="stage-switcher" role="tablist" aria-label="大厅与游戏视图切换">
+          <button type="button" class="stage-tab" id="tab-stage-lobby" data-stage="lobby">🏛 游戏大厅（GET /api/lobby/games）</button>
+          <button type="button" class="stage-tab active" id="tab-stage-game" data-stage="game">🎮 游戏测试台（盘面 / 复盘 / 历史）</button>
+        </div>
+
+        <!-- 🏛 模拟游戏大厅视图（拉取 /api/lobby/games，卡片选游戏或跳前端 fe H5） -->
+        <section id="lobby-view" class="card lobby-view hidden">
+          <div class="card-title-row">
+            <div>
+              <h2 style="margin:0;font-size:17px;">🏛 游戏大厅 · 实时拉取可用游戏目录</h2>
+              <p id="lobby-endpoint-note" class="muted small" style="margin:3px 0 0;">接口：GET /api/lobby/games（公开免鉴权）</p>
+            </div>
+            <div class="btn-group">
+              <button id="btn-lobby-fetch" class="btn btn-primary btn-sm">🔄 拉取 /api/lobby/games</button>
+              <button id="btn-lobby-add" class="btn btn-secondary btn-sm" title="调用 POST /api/member/account/add 上分 +500">+500 大厅上分</button>
+              <button id="btn-lobby-del" class="btn btn-ghost btn-sm" title="调用 POST /api/member/account/del 下分 -100">-100 大厅下分</button>
+            </div>
+          </div>
+
+          <div class="lobby-account-bar">
+            <span>当前玩家：<strong id="lobby-val-member">未登录</strong></span>
+            <span>钱包余额：<strong id="lobby-val-balance" class="money">--</strong></span>
+            <span>在线游戏：<strong id="lobby-val-count">0</strong> 款</span>
+            <span id="lobby-token-status" class="pill">未持有令牌</span>
+          </div>
+
+          <div id="lobby-games-grid" class="lobby-games-grid">
+            <div class="empty-cell">正在拉取大厅游戏目录...</div>
+          </div>
+        </section>
+
+        <!-- 🎮 游戏测试台视图 -->
+        <div id="game-view">
         <!-- 账户与游戏选择卡片 -->
         <div class="card status-card">
           <div class="account-strip">
@@ -155,7 +294,8 @@
               <label>&nbsp;</label>
               <div class="btn-group">
                 <button id="btn-enter" class="btn btn-secondary">进入 / 重连游戏</button>
-                <button id="btn-paytable" class="btn btn-ghost">赔付表与规则</button>
+                <button id="btn-paytable" class="btn btn-ghost">📊 动态赔付表</button>
+                <button id="btn-game-guide" class="btn btn-warn">🎬 动态玩法</button>
                 <button id="btn-leave" class="btn btn-ghost">退出游戏</button>
               </div>
             </div>
@@ -214,15 +354,18 @@
             </div>
           </div>
 
-          <!-- 顶部横轴（voyage 专属，与主盘面 col 1..4 精准对齐） -->
-          <div id="top-board-wrap" class="top-board-wrap hidden">
-            <div class="board-section-label">顶部横轴 <code>top_board[1..4]</code>（消除后向左推，右侧补新符号）</div>
-            <div id="top-board-grid" class="grid-6 top-grid"></div>
-          </div>
+          <!-- 盘面舞台（对齐 dplay-admin-webapp 深蓝金边视觉舞台） -->
+          <div class="board-stage">
+            <!-- 顶部横轴（voyage 专属，与主盘面 col 1..4 精准对齐） -->
+            <div id="top-board-wrap" class="top-board-wrap hidden">
+              <div class="board-section-label">顶部横轴 <code>top_board[1..4]</code>（消除后向左推进 ←，右侧补新符号）</div>
+              <div id="top-board-grid" class="grid-6 top-grid"></div>
+            </div>
 
-          <!-- 主盘面 4x6 -->
-          <div class="board-section-label" id="mid-board-label">中间主盘面 <code>mid_board[row][col]</code>（4 行 × 6 列，消除后往下掉，顶部补新符号）</div>
-          <div id="mid-board-grid" class="grid-6 mid-grid"></div>
+            <!-- 主盘面 4x6 -->
+            <div class="board-section-label" id="mid-board-label">中间主盘面 <code>mid_board[row][col]</code>（4 行 × 6 列，消除后往下掉 ↓，顶部补新符号）</div>
+            <div id="mid-board-grid" class="grid-6 mid-grid"></div>
+          </div>
 
           <!-- 主操作栏：Spin / 自动转 / 消除步骤播放器 -->
           <div class="spin-toolbar">
@@ -239,7 +382,9 @@
               <span id="step-indicator" class="step-badge">初始盘面</span>
               <button id="btn-step-next" class="btn btn-ghost btn-sm" disabled>▶ 下一轮</button>
               <button id="btn-step-final" class="btn btn-ghost btn-sm" disabled>⏭ 终盘</button>
-              <button id="btn-step-play" class="btn btn-secondary btn-sm" disabled>🎬 动画播放</button>
+              <button id="btn-step-play" class="btn btn-secondary btn-sm" disabled>▶ 自动回放</button>
+              <button id="btn-open-motion" class="btn btn-sm cr-motion-btn" disabled title="打开 4 拍消除/留洞/移位/补位真实过程动图">🎬 4拍过程动图</button>
+              <button id="btn-open-ways" class="btn btn-warn btn-sm" disabled title="查看每列命中位置、全部组成路径（点击路径高亮盘面）与逐步奖金验算">🔍 逐路路径拆解</button>
             </div>
           </div>
         </div>
@@ -288,6 +433,7 @@
             </table>
           </div>
         </div>
+        </div> <!-- /#game-view -->
       </section>
 
       <!-- 右栏：程序员调试工具箱 + 协议契约检查 + 实时 HTTP/JSON 抓包 -->
@@ -327,17 +473,20 @@
             <div class="detail-meta">
               <div id="detail-headline" class="detail-headline"></div>
               <div class="btn-group">
-                <button id="btn-copy-curl" class="btn btn-ghost btn-sm">复制 curl</button>
-                <button id="btn-copy-json" class="btn btn-ghost btn-sm">复制响应 JSON</button>
+                <button id="btn-expand-json" class="btn btn-warn btn-sm" title="在宽屏弹窗中全屏展开查看当前 JSON 与字段中文注释">⛶ 全屏查看</button>
+                <button id="btn-copy-curl" class="btn btn-ghost btn-sm">📋 复制 curl</button>
+                <button id="btn-copy-json" class="btn btn-ghost btn-sm">📋 复制 JSON</button>
               </div>
             </div>
             <div id="detail-trace" class="muted small"></div>
+            <div id="detail-plain-summary" class="log-plain-summary hidden"></div>
             <div class="json-tabs">
-              <button class="jtab active" data-jtab="res">响应体 Response</button>
-              <button class="jtab" data-jtab="req">请求体 Request</button>
-              <button class="jtab" data-jtab="checks">契约自动断言</button>
+              <button class="jtab active" data-jtab="res">📦 响应体 JSON（可折叠/注释）</button>
+              <button class="jtab" data-jtab="req">📤 请求体 Request</button>
+              <button class="jtab" data-jtab="fields">📘 字段含义速查</button>
+              <button class="jtab" data-jtab="checks">✅ 契约断言</button>
             </div>
-            <pre id="detail-pre" class="json-pre"></pre>
+            <div id="detail-viewer" class="detail-viewer"></div>
           </div>
         </div>
       </aside>
@@ -356,6 +505,10 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="/json-inspector.js"></script>
+  <script src="/onboarding-guide.js"></script>
+  <script src="/rule-guide.js"></script>
+  <script src="/replay-studio.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
