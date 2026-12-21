@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DPlay Mock 客户端 · 可视化调试端 & 大厅联调承接页</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部栏：产品名 + 视角切换 + 快速引导 -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">DP</div>
+        <div>
+          <h1>DPlay Mock 客户端</h1>
+          <p class="subtitle">网页可视化调试端 · 大厅联调承接页 · 程序员与非程序员通用</p>
+        </div>
+      </div>
+
+      <div class="view-switcher" role="group" aria-label="界面视角切换">
+        <button class="seg-btn active" data-view="both" title="左右同时看：左边玩游戏+大白话算账，右边看原始接口数据">🌟 双视角对照</button>
+        <button class="seg-btn" data-view="plain" title="隐藏代码和 JSON，只看游戏盘面、中文规则和账单">🧭 小白/策划视角</button>
+        <button class="seg-btn" data-view="dev" title="突出协议日志、原始 JSON、TraceId、curl 和异常演练工具">💻 程序员视角</button>
+      </div>
+    </header>
+
+    <!-- 大厅跳转承接横幅（仅当 URL 带 access_token / game_code / return_url 时展示） -->
+    <section id="lobby-landing-banner" class="landing-banner hidden">
+      <div class="landing-left">
+        <span class="pill pill-green">已承接大厅跳转</span>
+        <div id="landing-summary" class="landing-summary"></div>
+      </div>
+      <div class="landing-actions">
+        <button id="btn-banner-leave" class="btn btn-warn">退出游戏（调 /leave）</button>
+        <a id="btn-return-lobby" class="btn btn-ghost hidden" href="#">返回大厅</a>
+      </div>
+    </section>
+
+    <!-- 一句话上手指南（非程序员友好） -->
+    <section class="guide-strip">
+      <div class="guide-step"><span class="step-num">1</span> 选模式：没开后端就用<strong>「离线模拟」</strong>，联调就切<strong>「连接真实后端」</strong></div>
+      <div class="guide-step"><span class="step-num">2</span> 点<strong>「进入游戏」</strong>加载盘面和筹码档位</div>
+      <div class="guide-step"><span class="step-num">3</span> 点<strong>「旋转 Spin」</strong>看消除过程、大白话算账和接口原文</div>
+    </section>
+
+    <!-- 连接与身份配置条 -->
+    <section class="card config-bar">
+      <div class="config-row">
+        <div class="field">
+          <label>运行模式</label>
+          <select id="sel-mode">
+            <option value="offline">🧪 内置离线模拟（无需后端，开箱即玩）</option>
+            <option value="real">🌐 连接真实 DPlay 后端（通过本地代理防跨域）</option>
+          </select>
+        </div>
+
+        <div class="field real-only hidden" id="wrap-api-base">
+          <label>真实后端地址</label>
+          <input id="inp-api-base" type="text" value="http://127.0.0.1:8090" placeholder="例如 http://127.0.0.1:8090 或 https://测试服" />
+        </div>
+
+        <div class="field">
+          <label>身份验证方式</label>
+          <select id="sel-auth-type">
+            <option value="dev">演示会员免登（X-Dplay-Member-Id）</option>
+            <option value="token">大厅令牌（URL ?access_token=...）</option>
+            <option value="login">账号密码登录（/api/member/login）</option>
+          </select>
+        </div>
+
+        <div class="field auth-dev" id="wrap-member-id">
+          <label>选择演示账号</label>
+          <select id="sel-member-id">
+            <option value="1">1 · demo001（SC 正常测试号）</option>
+            <option value="2">2 · demo002（SC 正常测试号）</option>
+            <option value="3">3 · demo003（SC 正常测试号）</option>
+            <option value="4">4 · poor001（SC 余额 10.00 测余额不足）</option>
+            <option value="5">5 · gold001（GC 金币测试号）</option>
+          </select>
+        </div>
+
+        <div class="field auth-token hidden" id="wrap-token">
+          <label>access_token</label>
+          <input id="inp-token" type="text" placeholder="粘贴大厅下发的 access_token" />
+        </div>
+
+        <div class="field auth-login hidden" id="wrap-login">
+          <label>商户 / 账号 / 密码</label>
+          <div class="inline-inputs">
+            <input id="inp-merchant" type="text" value="demo" placeholder="商户" />
+            <input id="inp-username" type="text" value="demo001" placeholder="会员名" />
+            <input id="inp-password" type="password" value="demo-password" placeholder="密码" />
+            <button id="btn-login" class="btn btn-primary btn-sm">登录</button>
+          </div>
+        </div>
+
+        <div class="field field-compact">
+          <label>快捷操作</label>
+          <div class="btn-group">
+            <button id="btn-refresh-lobby" class="btn btn-secondary btn-sm">刷新大厅与余额</button>
+            <button id="btn-topup" class="btn btn-ghost btn-sm" title="离线模式或后端 -dev 模式下充值 1000.00">+1000 充值</button>
+            <button id="btn-sim-lobby-launch" class="btn btn-ghost btn-sm" title="模拟大厅带着 access_token 跳转进入游戏承接页">模拟大厅跳转 ↗</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="config-subrow real-only hidden" id="wrap-real-opts">
+        <label class="checkbox-label">
+          <input id="chk-insecure" type="checkbox" checked />
+          允许测试服自签名 HTTPS 证书（联调内网“不安全”测试环境时勾选）
+        </label>
+        <span class="muted" id="meta-source-note"></span>
+      </div>
+    </section>
+
+    <!-- 主体双栏区 -->
+    <main class="workspace" id="workspace">
+      <!-- 左栏：游戏选择、盘面、操作、大白话算账 -->
+      <section class="panel-main">
+        <!-- 账户与游戏选择卡片 -->
+        <div class="card status-card">
+          <div class="account-strip">
+            <div class="acct-item">
+              <span class="label">当前玩家</span>
+              <strong id="val-member">未加载</strong>
+            </div>
+            <div class="acct-item">
+              <span class="label">当前余额</span>
+              <strong id="val-balance" class="money">--</strong>
+            </div>
+            <div class="acct-item">
+              <span class="label">账户状态</span>
+              <span id="val-status" class="pill">--</span>
+            </div>
+            <div class="acct-item">
+              <span class="label">最近单号</span>
+              <code id="val-last-order">--</code>
+            </div>
+          </div>
+
+          <div class="game-controls">
+            <div class="field">
+              <label>选择游戏（来自 /api/lobby/games）</label>
+              <select id="sel-game">
+                <option value="casual-cascade-voyage">远航连消 (casual-cascade-voyage · 4×6+顶部4格)</option>
+                <option value="casual-cascade-cruise">邮轮实体轴带 (casual-cascade-cruise · 4×6+免费局)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>下注档位 SKU（来自 /enter）</label>
+              <select id="sel-sku"></select>
+            </div>
+            <div class="field field-actions">
+              <label>&nbsp;</label>
+              <div class="btn-group">
+                <button id="btn-enter" class="btn btn-secondary">进入 / 重连游戏</button>
+                <button id="btn-paytable" class="btn btn-ghost">赔付表与规则</button>
+                <button id="btn-leave" class="btn btn-ghost">退出游戏</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 离线模式剧本快捷按钮（给策划/测试 1 秒演示特殊场景） -->
+          <div id="scenario-bar" class="scenario-bar">
+            <span class="scenario-title">🎬 离线演示剧本（点一下预设下一转结果，方便给非程序员演示规则）：</span>
+            <button class="chip" data-scenario="random">🎲 随机自然出盘</button>
+            <button class="chip" data-scenario="big_cascade">💥 必中多轮连消</button>
+            <button class="chip" data-scenario="free_spin">🎁 必触发免费局 (cruise)</button>
+            <button class="chip" data-scenario="capped">🔥 触发 2,500× 封顶停盘 (cruise)</button>
+            <button class="chip" data-scenario="no_win">🌫 必不中奖</button>
+            <button class="chip chip-danger" data-scenario="reset">♻️ 重置离线数据</button>
+          </div>
+        </div>
+
+        <!-- 免费旋转进度条（cruise 触发免费局时显示） -->
+        <div id="freespin-banner" class="card freespin-card hidden">
+          <div class="fs-header">
+            <div>
+              <span class="pill pill-gold">🎁 免费旋转进行中（不扣本金，末转合并派奖）</span>
+              <strong id="fs-progress-text">剩余 8 / 8 次</strong>
+            </div>
+            <div class="fs-money">
+              <span>主转暂存：<strong id="fs-base-win">0.00</strong></span>
+              <span>免费累计：<strong id="fs-free-win">0.00</strong></span>
+              <span>预计合并派奖：<strong id="fs-total-win" class="money">0.00</strong></span>
+            </div>
+          </div>
+          <div class="fs-sub">
+            锁定档位：<code id="fs-sku">--</code> · 父注单号：<code id="fs-order-id">--</code> · 免费转请求统一传 <code>sku: "free"</code>（防误扣本金）
+          </div>
+        </div>
+
+        <!-- 游戏盘面可视化 + 消除步进播放器 -->
+        <div class="card board-card">
+          <div class="board-header">
+            <div>
+              <h2 id="board-title">游戏盘面</h2>
+              <p id="board-subtitle" class="muted">点击「进入 / 重连游戏」加载初始盘面，或直接点击「旋转 Spin」</p>
+            </div>
+            <div class="board-kpis">
+              <div class="kpi">
+                <span>本转投入</span>
+                <strong id="kpi-bet">--</strong>
+              </div>
+              <div class="kpi">
+                <span>本转奖金</span>
+                <strong id="kpi-win" class="win-text">0.00</strong>
+              </div>
+              <div class="kpi">
+                <span>连消轮数</span>
+                <strong id="kpi-cascades">0</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- 顶部横轴（voyage 专属，与主盘面 col 1..4 精准对齐） -->
+          <div id="top-board-wrap" class="top-board-wrap hidden">
+            <div class="board-section-label">顶部横轴 <code>top_board[1..4]</code>（消除后向左推，右侧补新符号）</div>
+            <div id="top-board-grid" class="grid-6 top-grid"></div>
+          </div>
+
+          <!-- 主盘面 4x6 -->
+          <div class="board-section-label" id="mid-board-label">中间主盘面 <code>mid_board[row][col]</code>（4 行 × 6 列，消除后往下掉，顶部补新符号）</div>
+          <div id="mid-board-grid" class="grid-6 mid-grid"></div>
+
+          <!-- 主操作栏：Spin / 自动转 / 消除步骤播放器 -->
+          <div class="spin-toolbar">
+            <div class="spin-primary-actions">
+              <button id="btn-spin" class="btn btn-spin">▶ 旋转 Spin</button>
+              <button id="btn-auto-spin" class="btn btn-secondary">🔁 自动连转 5 次</button>
+              <button id="btn-stop-auto" class="btn btn-danger hidden">⏹ 停止自动转</button>
+            </div>
+
+            <div class="replay-controls" id="replay-controls">
+              <span class="muted">消除过程回放：</span>
+              <button id="btn-step-init" class="btn btn-ghost btn-sm" disabled>⏮ 初盘</button>
+              <button id="btn-step-prev" class="btn btn-ghost btn-sm" disabled>◀ 上一轮</button>
+              <span id="step-indicator" class="step-badge">初始盘面</span>
+              <button id="btn-step-next" class="btn btn-ghost btn-sm" disabled>▶ 下一轮</button>
+              <button id="btn-step-final" class="btn btn-ghost btn-sm" disabled>⏭ 终盘</button>
+              <button id="btn-step-play" class="btn btn-secondary btn-sm" disabled>🎬 动画播放</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 大白话算账解说卡（非程序员最爱） -->
+        <div class="card explain-card" id="plain-explain-card">
+          <div class="card-title-row">
+            <h3>📖 大白话算账 & 本局解说</h3>
+            <span id="contract-badge" class="pill">等待开奖</span>
+          </div>
+          <div id="plain-explain-body" class="explain-body">
+            <p class="muted">开奖后，这里会用「小学算术」一步步拆解：中了什么图标、连了几列、怎么算出路数和奖金、余额怎么变化的。</p>
+          </div>
+        </div>
+
+        <!-- 历史注单与单局明细回放 -->
+        <div class="card history-card">
+          <div class="card-title-row">
+            <h3>📜 注单历史与明细回放（/api/game/history & /api/bet/detail）</h3>
+            <div class="btn-group">
+              <select id="sel-history-range" class="select-sm">
+                <option value="all">全部时间</option>
+                <option value="today">今天</option>
+                <option value="7d">近 7 天</option>
+              </select>
+              <button id="btn-load-history" class="btn btn-secondary btn-sm">刷新历史</button>
+            </div>
+          </div>
+          <div id="history-summary-bar" class="summary-bar hidden"></div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>注单号</th>
+                  <th>游戏</th>
+                  <th>投注</th>
+                  <th>奖金</th>
+                  <th>净盈亏</th>
+                  <th>时间</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="history-tbody">
+                <tr><td colspan="7" class="empty-cell">暂无记录，先旋转几局或点击「刷新历史」</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右栏：程序员调试工具箱 + 协议契约检查 + 实时 HTTP/JSON 抓包 -->
+      <aside class="panel-dev" id="panel-dev">
+        <!-- 程序员一键异常与幂等演练工具箱 -->
+        <div class="card dev-tools-card">
+          <h3>🛠 程序员联调 & 边界测试工具箱</h3>
+          <p class="muted small">一键触发常见线上边界，验证服务端契约（防重扣、防越权、防非法入参）：</p>
+          <div class="dev-btn-grid">
+            <button id="btn-test-idem" class="btn btn-ghost btn-sm" title="用上一局相同的 order_id 和 sku 重发请求，验证 200 原样返回不重扣">🔁 同单重试（测幂等 200）</button>
+            <button id="btn-test-conflict" class="btn btn-ghost btn-sm" title="用上一局的 order_id 换另一个 sku 重发，验证 409 order_conflict">⚡ 同单换档（测 409 冲突）</button>
+            <button id="btn-test-invalid-sku" class="btn btn-ghost btn-sm" title="发送一个不存在的 sku，验证 400 invalid_bet">🚫 非法 SKU（测 400）</button>
+            <button id="btn-test-unknown-field" class="btn btn-ghost btn-sm" title="在 /spin 请求体里故意传 game_code，验证严格校验回 400">🧪 多余字段（测 400）</button>
+            <button id="btn-test-reconnect" class="btn btn-ghost btn-sm" title="模拟断线重连：重新并行调用 /account + /enter 恢复现场">🔌 模拟断线重连（重拉 /enter）</button>
+            <button id="btn-test-smoke" class="btn btn-primary btn-sm" title="自动连跑 7 个核心接口并输出通过/失败清单">🚀 一键全链路冒烟</button>
+          </div>
+          <div id="smoke-result-box" class="smoke-box hidden"></div>
+        </div>
+
+        <!-- 实时接口抓包日志与原始 JSON 检查器 -->
+        <div class="card inspector-card">
+          <div class="card-title-row">
+            <h3>🔍 实时请求/响应检查器</h3>
+            <div class="btn-group">
+              <label class="checkbox-label small">
+                <input id="chk-mask-token" type="checkbox" checked /> 脱敏 token
+              </label>
+              <button id="btn-clear-logs" class="btn btn-ghost btn-sm">清空</button>
+            </div>
+          </div>
+
+          <div id="log-list" class="log-list">
+            <div class="empty-cell">发出的每一次 HTTP 请求都会记录在这里，点任意一条查看完整请求/响应 JSON 与 curl 命令。</div>
+          </div>
+
+          <div id="log-detail" class="log-detail hidden">
+            <div class="detail-meta">
+              <div id="detail-headline" class="detail-headline"></div>
+              <div class="btn-group">
+                <button id="btn-copy-curl" class="btn btn-ghost btn-sm">复制 curl</button>
+                <button id="btn-copy-json" class="btn btn-ghost btn-sm">复制响应 JSON</button>
+              </div>
+            </div>
+            <div id="detail-trace" class="muted small"></div>
+            <div class="json-tabs">
+              <button class="jtab active" data-jtab="res">响应体 Response</button>
+              <button class="jtab" data-jtab="req">请求体 Request</button>
+              <button class="jtab" data-jtab="checks">契约自动断言</button>
+            </div>
+            <pre id="detail-pre" class="json-pre"></pre>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- 弹窗：赔付表与玩法规则 / 单局明细回放 -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="modal-title">详情</h3>
+        <button id="modal-close" class="btn btn-ghost btn-sm">关闭 ✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
