@@ -146,6 +146,7 @@ def make_handler(engine: MockEngine, default_api_base: str):
                     "default_api_base": default_api_base,
                     "voyage_config_source": engine.voyage_cfg_source,
                     "cruise_config_source": engine.cruise_cfg_source,
+                    "gemfall_config_source": engine.gemfall_cfg_source,
                     "env_presets": load_env_presets(default_api_base),
                 })
                 return
@@ -381,7 +382,7 @@ def make_handler(engine: MockEngine, default_api_base: str):
         # --------------------------------------------------------------
         def _serve_static_or_spa(self, path: str) -> None:
             rel = path.lstrip("/")
-            if not rel or rel.startswith(("game/", "royale", "cruise", "launch")):
+            if not rel or rel.startswith(("game/", "royale", "cruise", "gemfall", "casual-cascade-", "launch")):
                 rel = "index.html"
             full = os.path.normpath(os.path.join(WEB_DIR, rel))
             if not full.startswith(WEB_DIR) or not os.path.isfile(full):
@@ -411,6 +412,7 @@ def main() -> None:
     print(f"  Default real API target : {args.api_base}", flush=True)
     print(f"  Voyage config source    : {engine.voyage_cfg_source}", flush=True)
     print(f"  Cruise config source    : {engine.cruise_cfg_source}", flush=True)
+    print(f"  Gemfall config source   : {engine.gemfall_cfg_source}", flush=True)
     print("  Press Ctrl+C to stop.", flush=True)
     try:
         server.serve_forever()

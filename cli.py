@@ -31,7 +31,13 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
-from mock_engine import CRUISE_CODE, VOYAGE_CODE, MockEngine, format_minor, parse_minor
+from mock_engine import CRUISE_CODE, GEMFALL_CODE, VOYAGE_CODE, MockEngine, format_minor, parse_minor
+
+GAME_IDS: Dict[str, int] = {
+    VOYAGE_CODE: 10,
+    CRUISE_CODE: 11,
+    GEMFALL_CODE: 12,
+}
 
 SYMBOL_LABELS: Dict[str, str] = {
     "H1": "🛥️ 游艇(H1)",
@@ -39,14 +45,29 @@ SYMBOL_LABELS: Dict[str, str] = {
     "H3": "💎 钻戒(H3)",
     "H4": "🧭 舵轮(H4)",
     "H5": "🎩 船长帽(H5)",
-    "A": "🅰️ A",
+    "A": "💎 红宝石(A)",
+    "B": "💠 蓝宝石(B)",
+    "C": "💚 祖母绿(C)",
+    "D": "💜 紫水晶(D)",
+    "E": "🧡 黄水晶(E)",
+    "F": "🩵 海蓝宝(F)",
+    "G": "🩷 粉碧玺(G)",
+    "H": "🤍 白月光(H)",
+    "A_GOLD": "✨镀金红宝(A_GOLD)",
+    "B_GOLD": "✨镀金蓝宝(B_GOLD)",
+    "C_GOLD": "✨镀金祖母绿(C_GOLD)",
+    "D_GOLD": "✨镀金紫晶(D_GOLD)",
+    "E_GOLD": "✨镀金黄晶(E_GOLD)",
+    "F_GOLD": "✨镀金海蓝(F_GOLD)",
+    "G_GOLD": "✨镀金碧玺(G_GOLD)",
+    "H_GOLD": "✨镀金月光(H_GOLD)",
     "K": "👑 K",
     "Q": "👸 Q",
     "J": "🃏 J",
     "T": "🔟 10(T)",
     "N": "9️⃣ 9(N)",
-    "W": "⚓ 百搭(W)",
-    "S": "🧭 夺宝(S)",
+    "W": "🌈 百搭(W)",
+    "S": "🌟 夺宝(S)",
     "demo_A": "🅰️ A",
     "demo_K": "👑 K",
     "demo_Q": "👸 Q",
@@ -211,8 +232,17 @@ def validate_spin_contract(game_code: str, spin_data: Dict[str, Any]) -> List[st
         sum_minor += c_minor
         if not spin_data.get("capped"):
             w_sum = sum(parse_minor(str(w.get("pay", "0.00"))) for w in c.get("wins", []))
-            if w_sum * int(c.get("multiplier", 1)) != c_minor:
-                errs.append(f"第 {c.get('index', 0)+1} 轮各中奖项之和与本轮 win 不一致")
+            mult = int(c.get("multiplier", 1))
+            if game_code == GEMFALL_CODE:
+                # 宝石狂潮锁定公式：wins[j].pay 已在 128-bit 域乘完当轮倍率后独立向下取整，故 Σ wins[].pay == cascade.win
+                if w_sum != c_minor:
+                    errs.append(f"第 {c.get('index', 0)+1} 轮各中奖项之和({format_minor(w_sum)})与本轮 win({format_minor(c_minor)})不一致")
+                odds_seq = [int(w.get("odds", 0)) for w in c.get("wins", [])]
+                if odds_seq != sorted(odds_seq):
+                    errs.append(f"第 {c.get('index', 0)+1} 轮 wins 未按基础赔率从小到大排列: {odds_seq}")
+            else:
+                if w_sum * mult != c_minor:
+                    errs.append(f"第 {c.get('index', 0)+1} 轮各中奖项之和与本轮 win 不一致")
     win_minor = parse_minor(str(spin_data.get("win", "0.00")))
     if sum_minor != win_minor:
         errs.append(f"各轮消除奖金合计({format_minor(sum_minor)}) != 单转总奖金({format_minor(win_minor)})")
@@ -220,6 +250,9 @@ def validate_spin_contract(game_code: str, spin_data: Dict[str, Any]) -> List[st
     if isinstance(fs, dict):
         if int(fs["completed_spins"]) + int(fs["remaining_spins"]) != int(fs["total_spins"]):
             errs.append("free_spin 次数不守恒: completed + remaining != total")
+        if "initial_spins" in fs and "extra_spins" in fs:
+            if int(fs["initial_spins"]) + int(fs["extra_spins"]) != int(fs["total_spins"]):
+                errs.append("free_spin 累计次数不守恒: initial_spins + extra_spins != total_spins")
         if parse_minor(fs["base_win"]) + parse_minor(fs["free_win"]) != parse_minor(fs["total_win"]):
             errs.append("free_spin 奖金不守恒: base_win + free_win != total_win")
     return errs
@@ -239,11 +272,24 @@ def explain_spin_plain(spin_data: Dict[str, Any], bet_total: str) -> str:
     else:
         for c in cascades:
             step_no = int(c.get("index", 0)) + 1
+            mult = int(c.get("multiplier", 1))
             parts = []
             for w in c.get("wins", []):
                 cc = "×".join(str(x) for x in w.get("col_counts", []))
                 parts.append(f"「{sym_cn(w['symbol'])}」连{w['count']}列（各列 {cc} = {w['ways']}路）赢 {w['pay']}")
-            lines.append(f"  第 {step_no} 轮消除：{'；'.join(parts)} → 本轮小计 {c.get('win')} {cur}")
+            lines.append(f"  第 {step_no} 轮消除（×{mult}倍）：{'；'.join(parts)} → 本轮小计 {c.get('win')} {cur}")
+            if c.get("wild_assignments"):
+                wa_txt = "，".join(
+                    f"({a['cell']['row']+1}行{a['cell']['col']+1}列)W→{sym_cn(a['as'])}"
+                    for a in c["wild_assignments"]
+                )
+                lines.append(f"    ↳ 百搭分配：{wa_txt}")
+            if c.get("transforms"):
+                tr_txt = "，".join(
+                    f"({t['cell']['row']+1}行{t['cell']['col']+1}列){t['from']}→原地翻转为{t['to']}"
+                    for t in c["transforms"]
+                )
+                lines.append(f"    ↳ 镀金转换：{tr_txt}（不消除，随重力下落）")
     if spin_data.get("capped"):
         lines.append("  ⚠️ 触发 2,500× 单转封顶停盘！本轮保留盘面不再消除。")
     if spin_data.get("free_spins_awarded"):
@@ -320,7 +366,7 @@ def cmd_demo(client: DPlayClient, args: argparse.Namespace) -> int:
         last_order_id = sdata["order_id"]
         spins_output.append({"request_order_id": f_oid, "data": sdata, "contract_errors": validate_spin_contract(game_code, sdata)})
 
-    game_id = 11 if game_code == CRUISE_CODE else 10
+    game_id = GAME_IDS.get(game_code, 10)
     hist_res = client.request("GET", "/api/game/history", query={"game_id": game_id, "limit": 5, "include_summary": 1})
     detail_res = client.request("GET", "/api/bet/detail", query={"order_id": last_order_id})
     leave_res = client.request("POST", f"/api/game/{game_code}/leave")
@@ -415,7 +461,7 @@ def cmd_smoke(client: DPlayClient, args: argparse.Namespace) -> int:
         cur_data = fr["body"].get("data", {})
         parent_order_id = cur_data.get("order_id", parent_order_id)
 
-    game_id = 11 if game_code == CRUISE_CODE else 10
+    game_id = GAME_IDS.get(game_code, 10)
     r6 = client.request("GET", "/api/game/history", query={"game_id": game_id, "limit": 10, "include_summary": 1})
     hitems = r6["body"].get("data", {}).get("items", []) if r6["status"] == 200 else []
     record("7. GET /api/game/history (含汇总)", r6["status"] == 200 and any(x.get("order_id") == parent_order_id for x in hitems), f"HTTP {r6['status']}, 返回条数={len(hitems)}", r6["trace_id"], r6["duration_ms"])
@@ -444,7 +490,9 @@ def _print_smoke(checks: List[Dict[str, Any]], as_json: bool) -> int:
     for c in checks:
         icon = "✅ PASS" if c["pass"] else "❌ FAIL"
         print(f"{icon} | {c['check']}")
-        print(f"       说明：{c['detail']}（耗时 {c['duration_ms']}ms，TraceId={c['trace_id'] or '-'}）")
+        dur = c.get("duration_ms", 0)
+        tid = c.get("trace_id") or "-"
+        print(f"       说明：{c['detail']}（耗时 {dur}ms，TraceId={tid}）")
     passed = sum(1 for c in checks if c["pass"])
     print("-" * 72)
     print(f"汇总：{passed}/{len(checks)} 项通过 -> {'全部通过 🎉' if all_ok else '存在失败项，请排查！'}")
@@ -468,10 +516,10 @@ def cmd_idempotency(client: DPlayClient, args: argparse.Namespace) -> int:
     r4 = client.request("POST", f"/api/game/{game_code}/spin", body={"order_id": f"inv-{secrets.token_hex(4)}", "sku": "nonExistentSku999"})
 
     checks = [
-        {"check": "首次下单 (200 ok)", "pass": r1["status"] == 200, "detail": f"HTTP {r1['status']} order_id={r1['body'].get('data',{}).get('order_id')}"},
-        {"check": "同 order_id + 同 sku 重试 (200 原样返回不重扣)", "pass": r2["status"] == 200 and r2["body"].get("data") == r1["body"].get("data"), "detail": f"HTTP {r2['status']} 完全一致={r2['body'].get('data') == r1['body'].get('data')}"},
-        {"check": "同 order_id + 不同 sku 重试 (409 order_conflict)", "pass": r3["status"] == 409 and r3["body"].get("code") == "order_conflict", "detail": f"HTTP {r3['status']} code={r3['body'].get('code')}"},
-        {"check": "无效/下架 sku 下单 (400 invalid_bet)", "pass": r4["status"] == 400 and r4["body"].get("code") == "invalid_bet", "detail": f"HTTP {r4['status']} code={r4['body'].get('code')}"},
+        {"check": "首次下单 (200 ok)", "pass": r1["status"] == 200, "detail": f"HTTP {r1['status']} order_id={r1['body'].get('data',{}).get('order_id')}", "trace_id": r1["trace_id"], "duration_ms": r1["duration_ms"]},
+        {"check": "同 order_id + 同 sku 重试 (200 原样返回不重扣)", "pass": r2["status"] == 200 and r2["body"].get("data") == r1["body"].get("data"), "detail": f"HTTP {r2['status']} 完全一致={r2['body'].get('data') == r1['body'].get('data')}", "trace_id": r2["trace_id"], "duration_ms": r2["duration_ms"]},
+        {"check": "同 order_id + 不同 sku 重试 (409 order_conflict)", "pass": r3["status"] == 409 and r3["body"].get("code") == "order_conflict", "detail": f"HTTP {r3['status']} code={r3['body'].get('code')}", "trace_id": r3["trace_id"], "duration_ms": r3["duration_ms"]},
+        {"check": "无效/下架 sku 下单 (400 invalid_bet)", "pass": r4["status"] == 400 and r4["body"].get("code") == "invalid_bet", "detail": f"HTTP {r4['status']} code={r4['body'].get('code')}", "trace_id": r4["trace_id"], "duration_ms": r4["duration_ms"]},
     ]
     return _print_smoke(checks, args.json)
 
@@ -580,7 +628,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--merchant", default="", help="可选：用账号密码登录时的商户号（如 demo）")
     common.add_argument("--member", default="", help="可选：登录会员名")
     common.add_argument("--password", default="", help="可选：登录密码")
-    common.add_argument("--game", default=VOYAGE_CODE, help=f"游戏编码：{VOYAGE_CODE} 或 {CRUISE_CODE}")
+    common.add_argument("--game", default=VOYAGE_CODE, help=f"游戏编码：{VOYAGE_CODE} / {CRUISE_CODE} / {GEMFALL_CODE}")
     common.add_argument("--sku", default="", help="指定下注 SKU 编码（留空自动选默认档位）")
     common.add_argument("--insecure", action="store_true", help="连测试服自签 HTTPS 证书时忽略证书校验")
     common.add_argument("--seed", type=int, default=None, help="离线模式固定随机种子（方便复现）")
@@ -588,7 +636,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = p.add_subparsers(dest="command", required=True)
     sp_demo = sub.add_parser("demo", parents=[common], help="演练完整 7 接口玩家流程（大白话中文讲解）")
-    sp_demo.add_argument("--scenario", default="", choices=["", "big_cascade", "free_spin", "capped", "no_win"], help="离线模式预设剧本")
+    sp_demo.add_argument(
+        "--scenario",
+        default="",
+        choices=["", "big_cascade", "free_spin", "capped", "no_win", "gold_to_scatter", "wild_choice", "retrigger"],
+        help="离线模式预设剧本",
+    )
     sub.add_parser("smoke", parents=[common], help="7 大接口 + 未知字段 + 幂等 全链路冒烟验收")
     sub.add_parser("idempotency", parents=[common], help="专项验证同单重放(200)、换档冲突(409)与非法档位(400)")
     sp_stress = sub.add_parser("stress", parents=[common], help="批量跑局统计胜率、连消、免费局、RTP 与耗时")

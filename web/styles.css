@@ -2376,3 +2376,276 @@ input:focus, select:focus { border-color: #f59e0b; box-shadow: 0 0 0 3px rgba(24
   word-break: break-all;
 }
 .ps-trace-box b { color: var(--code-text); font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+
+
+/* =====================================================================
+   💎 Gemfall Rush（宝石狂潮）5×4 深色金框舞台、双阶梯、点击格预览与 5 拍动图样式
+   ===================================================================== */
+.grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.art-gemfall {
+  background: linear-gradient(135deg, #1e1b4b, #7c3aed 48%, #f59e0b);
+}
+.board-stage .cell:not(.cell-placeholder) {
+  cursor: pointer;
+}
+.board-stage .cell:not(.cell-placeholder):hover {
+  filter: brightness(1.09);
+}
+
+/* 宝石狂潮 8 种普通宝石 + WILD + SCATTER 高辨识度渐变色块 */
+.gf-sym-A { background: linear-gradient(155deg, #7f1d1d, #dc2626 55%, #fb7185); color: #fff1f2; }
+.gf-sym-B { background: linear-gradient(155deg, #1e3a8a, #2563eb 55%, #38bdf8); color: #eff6ff; }
+.gf-sym-C { background: linear-gradient(155deg, #064e3b, #059669 55%, #34d399); color: #ecfdf5; }
+.gf-sym-D { background: linear-gradient(155deg, #4c1d95, #7c3aed 55%, #c084fc); color: #faf5ff; }
+.gf-sym-E { background: linear-gradient(155deg, #78350f, #d97706 55%, #fbbf24); color: #fffbeb; }
+.gf-sym-F { background: linear-gradient(155deg, #134e4a, #0d9488 55%, #2dd4bf); color: #f0fdfa; }
+.gf-sym-G { background: linear-gradient(155deg, #831843, #db2777 55%, #f472b6); color: #fdf2f8; }
+.gf-sym-H { background: linear-gradient(155deg, #334155, #64748b 58%, #94a3b8); color: #f8fafc; }
+.gf-sym-W {
+  background: linear-gradient(135deg, #ec4899, #8b5cf6 48%, #06b6d4);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.45) !important;
+}
+.gf-sym-S {
+  background: linear-gradient(135deg, #f59e0b, #fde047 48%, #ea580c);
+  color: #1c1000;
+  border-color: #fef08a !important;
+}
+
+/* 第 2/3/4 列镀金宝石流光金框 */
+.gf-gold-frame {
+  border: 2px solid #fde047 !important;
+  box-shadow: inset 0 0 12px rgba(253, 224, 71, 0.52), 0 0 12px rgba(245, 158, 11, 0.42);
+}
+.gf-gold-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(125deg, transparent 28%, rgba(254, 240, 138, 0.26) 48%, transparent 68%);
+  pointer-events: none;
+}
+.gf-gold-frame.cell-win,
+.gf-gold-frame.rm-hit {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 20px 4px #facc15, inset 0 0 14px rgba(253, 224, 71, 0.65);
+}
+.gf-gold-tag {
+  position: absolute;
+  bottom: 2px;
+  right: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 900;
+  background: linear-gradient(135deg, #fef08a, #f59e0b);
+  color: #451a03;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  z-index: 2;
+}
+.cell-subtag {
+  position: absolute;
+  bottom: 2px;
+  left: 3px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.35;
+  z-index: 2;
+}
+.tag-wild-as {
+  background: #4c1d95;
+  color: #fde68a;
+  border: 1px solid #c084fc;
+}
+.tag-tf-s {
+  background: #78350f;
+  color: #fef08a;
+  border: 1px solid #facc15;
+}
+
+/* 连消倍率阶梯实时高亮条 */
+.gf-ladder-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.95), rgba(30, 41, 59, 0.9));
+  border: 1px solid rgba(245, 158, 11, 0.42);
+}
+.gf-ladder-bar.is-free {
+  background: linear-gradient(90deg, rgba(76, 29, 149, 0.55), rgba(180, 83, 9, 0.45));
+  border-color: #facc15;
+}
+.gf-ladder-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde68a;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.gf-ladder-steps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gf-ladder-step {
+  padding: 3px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.75);
+  color: #94a3b8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: all 0.18s ease;
+}
+.gf-ladder-step.passed {
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fcd34d;
+}
+.gf-ladder-step.active {
+  background: linear-gradient(135deg, #fde047, #f59e0b);
+  color: #1c1000;
+  border-color: #ffffff;
+  font-weight: 900;
+  transform: scale(1.08);
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.55);
+}
+
+/* 大奖分级庆典条（BIG / MEGA / SUPER MEGA WIN 压线判定） */
+.gf-win-tier {
+  margin-bottom: 10px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gf-win-tier.tier-big {
+  background: linear-gradient(90deg, rgba(6, 95, 70, 0.55), rgba(16, 185, 129, 0.25));
+  border: 1px solid #34d399;
+  color: #a7f3d0;
+}
+.gf-win-tier.tier-mega {
+  background: linear-gradient(90deg, rgba(146, 64, 14, 0.6), rgba(245, 158, 11, 0.3));
+  border: 1px solid #fbbf24;
+  color: #fef08a;
+}
+.gf-win-tier.tier-super {
+  background: linear-gradient(90deg, rgba(131, 24, 67, 0.68), rgba(124, 58, 237, 0.5), rgba(245, 158, 11, 0.42));
+  border: 1.5px solid #fde047;
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(236, 72, 153, 0.35);
+}
+
+/* 点击盘面任意格子的符号赔率预览浮层卡（策划 4.2 -> 11） */
+.gf-cell-preview {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid #fbbf24;
+  color: #f1f5f9;
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.gf-cp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gf-cp-tiers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gf-cp-tier {
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+.gf-cp-tier b { color: #fcd34d; }
+
+/* 自动旋转增强输入组 */
+.gf-auto-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gf-auto-inp {
+  width: 96px;
+  padding: 5px 7px !important;
+  font-size: 12px !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* 5 拍过程动图专属：镀金原地转夺宝翻转高亮 & WILD 排他绑定角标 */
+.rm-transform {
+  box-shadow: 0 0 0 2px #fde047, 0 0 18px 3px #ec4899 !important;
+  animation: rgFlipGoldToScatter 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+  z-index: 3;
+}
+.rm-scatter-spot {
+  box-shadow: 0 0 0 2px #fde047, 0 0 16px 2px #f59e0b !important;
+}
+.rm-badge-transform {
+  background: linear-gradient(135deg, #ec4899, #f59e0b);
+  color: #fff;
+}
+.rm-badge-wild {
+  left: 3px;
+  right: auto;
+  background: #4c1d95;
+  border: 1px solid #e879f9;
+  color: #fde68a;
+}
+@keyframes rgFlipGoldToScatter {
+  0% { transform: perspective(360px) rotateY(95deg) scale(0.88); opacity: 0.45; }
+  60% { transform: perspective(360px) rotateY(-10deg) scale(1.06); opacity: 1; }
+  100% { transform: perspective(360px) rotateY(0deg) scale(1); opacity: 1; }
+}
+
+/* 逐路拆解中的镀金棋子与节点标识 */
+.we-token.gold {
+  border: 2px solid #fde047;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.75);
+}
+.we-gold-tag {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  padding: 0 2px;
+  color: #451a03;
+  font-size: 8px;
+  font-weight: 900;
+  background: #fde047;
+  border: 1px solid #b45309;
+  border-radius: 4px;
+}
+.we-path-node.gold {
+  color: #fef08a;
+  background: rgba(180, 83, 9, 0.32);
+  border-color: #fde047;
+}

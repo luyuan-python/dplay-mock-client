@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -17,7 +18,7 @@ from http.server import ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from mock_engine import CRUISE_CODE, VOYAGE_CODE, MockEngine, parse_minor  # noqa: E402
+from mock_engine import CRUISE_CODE, GEMFALL_CODE, VOYAGE_CODE, MockEngine, parse_minor  # noqa: E402
 from server import make_handler  # noqa: E402
 
 
@@ -113,6 +114,84 @@ class TestMockEngine(unittest.TestCase):
         self.assertEqual(last_c["moves"], [])
         self.assertEqual(last_c["placed"], [])
 
+    def test_gemfall_four_scenarios_retrigger_reconnect_and_post_settle_idempotency(self) -> None:
+        # 1. /enter 返回 18 符号（含 base_id / gold）、15 档筹码（最低档 0.02 默认）、双阶梯 [1,2,3,5]/[2,4,6,10]
+        st_e0, body_e0 = self.engine.handle_enter(GEMFALL_CODE, self.member)
+        self.assertEqual(st_e0, 200)
+        e0 = body_e0["data"]
+        self.assertEqual(len(e0["symbols"]), 18)
+        self.assertEqual(len(e0["sku"]), 15)
+        self.assertTrue(e0["sku"][0]["default"])
+        self.assertEqual(e0["sku"][0]["total"], "0.02")
+        a_gold = next(s for s in e0["symbols"] if s["id"] == "A_GOLD")
+        self.assertEqual(a_gold["base_id"], "A")
+        self.assertTrue(a_gold["gold"])
+
+        # 2. 剧本 1：big_cascade 连续 4 轮升满 [1x -> 2x -> 3x -> 5x]
+        self.engine.handle_set_scenario({"scenario": "big_cascade"})
+        st_bc, body_bc = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-bc-1", "sku": "gemfallNormalSize100Level1"})
+        self.assertEqual(st_bc, 200)
+        mults = [c["multiplier"] for c in body_bc["data"]["spin"]["cascades"]]
+        self.assertEqual(mults, [1, 2, 3, 5])
+
+        # 3. 剧本 2：wild_choice 单格 W 择高绑定 B(2路*800=1600 > A 1路*1000=1000)，且保留无 W 的 C(600)，按赔率升序排列
+        self.engine.handle_set_scenario({"scenario": "wild_choice"})
+        st_wc, body_wc = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-wc-1", "sku": "gemfallNormalSize100Level1"})
+        self.assertEqual(st_wc, 200)
+        c0 = body_wc["data"]["spin"]["cascades"][0]
+        self.assertEqual([w["symbol"] for w in c0["wins"]], ["C", "B"])
+        self.assertEqual(c0["wild_assignments"], [{"cell": {"row": 0, "col": 1}, "as": "B"}])
+
+        # 4. 剧本 3 & 4：retrigger（主转镀金转 S 凑齐 3 颗 S 触发 10 次免费转 + 免费内再次镀金转 S 追加 +10 次 = 共 20 次！）
+        bal_before = self.member["balance_minor"]
+        self.engine.handle_set_scenario({"scenario": "retrigger"})
+        st_tr, body_tr = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-rt-base", "sku": "gemfallNormalSize100Level1"})
+        self.assertEqual(st_tr, 200)
+        tr_data = body_tr["data"]
+        self.assertEqual(tr_data["free_spins_awarded"], 10)
+        self.assertEqual(len(tr_data["spin"]["cascades"][0]["transforms"]), 2)
+        self.assertEqual(self.member["balance_minor"], bal_before - 100)
+
+        # 第一笔免费转自动触发 Retrigger (+10 次 -> initial=10, extra=10, total=20, remaining=19)
+        st_fs1, body_fs1 = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-rt-fs-1", "sku": "free"})
+        self.assertEqual(st_fs1, 200)
+        fs1 = body_fs1["data"]
+        self.assertEqual(fs1["free_spins_awarded"], 10)
+        self.assertEqual(fs1["free_spin"]["initial_spins"], 10)
+        self.assertEqual(fs1["free_spin"]["extra_spins"], 10)
+        self.assertEqual(fs1["free_spin"]["total_spins"], 20)
+        self.assertEqual(fs1["free_spin"]["remaining_spins"], 19)
+        self.assertEqual(fs1["spin"]["cascades"][0]["multiplier"], 2)  # 免费阶梯从 2x 起步
+
+        # 模拟断线退出再 /enter 重连：完整恢复 8 项状态（含 initial_spins/extra_spins 与 last_board）
+        self.engine.handle_leave(GEMFALL_CODE, self.member)
+        _, body_rec = self.engine.handle_enter(GEMFALL_CODE, self.member)
+        rec_fs = body_rec["data"]["free_spin"]
+        self.assertTrue(rec_fs["active"])
+        self.assertEqual(rec_fs["extra_spins"], 10)
+        self.assertIn("last_board", rec_fs)
+
+        # 逐转打完剩余全部免费转（包括若随机再触发 Retrigger 也自动打完）
+        cur = fs1
+        step_no = 1
+        last_fs_oid = "g-rt-fs-1"
+        while cur["free_spin"]["active"]:
+            step_no += 1
+            last_fs_oid = f"g-rt-fs-{step_no}"
+            st_step, body_step = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": last_fs_oid, "sku": "free"})
+            self.assertEqual(st_step, 200)
+            cur = body_step["data"]
+
+        self.assertFalse(cur["free_spin"]["active"])
+        self.assertEqual(cur["free_spin"]["remaining_spins"], 0)
+        total_win_minor = parse_minor(cur["free_spin"]["total_win"])
+        self.assertEqual(self.member["balance_minor"], bal_before - 100 + total_win_minor)
+
+        # 关键幂等边界：末次免费转结单删状态后，用原 last_fs_oid 超时重试依然 200 原样返回，绝不误报无免费局！
+        st_post, body_post = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": last_fs_oid, "sku": "free"})
+        self.assertEqual(st_post, 200)
+        self.assertEqual(body_post["data"], cur)
+
 
 class TestHTTPServerAndCLI(unittest.TestCase):
     def test_http_server_serves_web_and_mock_api(self) -> None:
@@ -169,11 +248,13 @@ class TestHTTPServerAndCLI(unittest.TestCase):
             st_rf, body_rf = post_json("/mock-api/api/member/refresh", {}, auth_h)
             self.assertEqual(st_rf, 200)
             self.assertTrue(body_rf["data"]["access_token"])
-            # 5. 离线模拟 API 正常工作
+            # 5. 离线模拟 API 正常工作（包含 voyage / cruise / gemfall 三款游戏）
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/mock-api/api/lobby/games") as r:
                 data = json.loads(r.read().decode("utf-8"))
                 self.assertEqual(data["code"], "ok")
-                self.assertEqual(len(data["data"]["items"]), 2)
+                self.assertEqual(len(data["data"]["items"]), 3)
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/gemfall?access_token=lobby-demo-1") as r:
+                self.assertEqual(r.status, 200)
         finally:
             srv.shutdown()
             srv.server_close()
@@ -183,12 +264,122 @@ class TestHTTPServerAndCLI(unittest.TestCase):
         for sub in (
             ["smoke", "--offline", "--game", VOYAGE_CODE, "--json"],
             ["smoke", "--offline", "--game", CRUISE_CODE, "--json"],
+            ["smoke", "--offline", "--game", GEMFALL_CODE, "--json"],
             ["idempotency", "--offline", "--game", VOYAGE_CODE, "--json"],
+            ["idempotency", "--offline", "--game", GEMFALL_CODE, "--json"],
             ["demo", "--offline", "--game", CRUISE_CODE, "--scenario", "free_spin"],
+            ["demo", "--offline", "--game", GEMFALL_CODE, "--scenario", "wild_choice"],
+            ["demo", "--offline", "--game", GEMFALL_CODE, "--scenario", "retrigger"],
             ["stress", "--offline", "--game", CRUISE_CODE, "--spins", "10", "--json"],
+            ["stress", "--offline", "--game", GEMFALL_CODE, "--spins", "15", "--json"],
         ):
             r = subprocess.run([sys.executable, cli, *sub], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, msg=f"CLI failed for {sub}: {r.stdout}\n{r.stderr}")
+
+    def test_frontend_js_syntax_and_gemfall_5beat_replay_logic(self) -> None:
+        node_bin = shutil.which("node")
+        jsc_path = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"
+        jsc_bin = jsc_path if os.path.exists(jsc_path) else None
+        if not node_bin and not jsc_bin:
+            self.skipTest("neither node nor macOS jsc installed")
+
+        web_dir = os.path.join(ROOT, "web")
+        js_files = ["json-inspector.js", "onboarding-guide.js", "rule-guide.js", "replay-studio.js", "app.js"]
+
+        # 构造 Node 与 macOS WebKit JavaScriptCore (jsc) 通用的纯 JS 自检脚本：
+        # 1) 对全部 5 个前端 JS 文件执行 new Function 语法编译校验（零语法错误）
+        # 2) 实跑 json-inspector / onboarding-guide / rule-guide / replay-studio，检验符号隔离、5 拍镀金转 S 下落、公式不二次乘倍率
+        shared_assert_js = r"""
+var rs = window.DPlayReplayStudio;
+var rg = window.DPlayRuleGuide;
+var ji = window.DPlayJsonInspector;
+
+if (rs.symMeta('A', 'casual-cascade-voyage').icon !== '🅰️') throw new Error('voyage A polluted');
+if (rs.symMeta('A', 'casual-cascade-gemfall').icon !== '♦️') throw new Error('gemfall A mismatch');
+if (!rs.symMeta('A_GOLD', 'casual-cascade-gemfall').gold) throw new Error('A_GOLD gold flag missing');
+
+var order = { order_id: 'G1-t1', game_code: 'casual-cascade-gemfall', game_name: 'gemfall', currency: 'SC', bet_amount: '1.00', win: '0.40', status: 'settled' };
+var detail = {
+  seq: 1,
+  snapshot_version: 1,
+  settlement_type: 'draw',
+  win: '0.40',
+  snapshot: {
+    bet: { base: 1, size: '1.00', level: 1, total: '1.00', scale: 10000 },
+    win: '0.40',
+    spin: {
+      initial: { mid_board: [['A', 'A_GOLD', 'W', 'E', 'F'], ['D', 'B', 'G', 'H', 'E'], ['F', 'G', 'H', 'D', 'E'], ['G', 'H', 'D', 'E', 'S']] },
+      cascades: [{
+        index: 0,
+        multiplier: 2,
+        win: '0.40',
+        win_coins: 4000,
+        wins: [{ symbol: 'A', count: 3, ways: 1, col_counts: [1, 1, 1], odds: 2000, pay_coins: 2000, pay: '0.40', cells: [{ row: 0, col: 0 }, { row: 0, col: 1 }, { row: 0, col: 2 }] }],
+        wild_assignments: [{ cell: { row: 0, col: 2 }, as: 'A' }],
+        transforms: [{ cell: { row: 0, col: 1 }, from: 'A_GOLD', to: 'S' }],
+        removed: [{ row: 0, col: 0 }, { row: 0, col: 2 }, { row: 1, col: 1 }],
+        moves: [{ from: { row: 0, col: 1 }, to: { row: 1, col: 1 } }],
+        placed: [{ cell: { row: 0, col: 0 }, symbol: 'C' }, { cell: { row: 0, col: 1 }, symbol: 'E' }, { cell: { row: 0, col: 2 }, symbol: 'F' }],
+      }],
+      final: { mid_board: [['C', 'E', 'F', 'E', 'F'], ['D', 'S', 'G', 'H', 'E'], ['F', 'G', 'H', 'D', 'E'], ['G', 'H', 'D', 'E', 'S']] },
+    },
+  },
+};
+var rp = rs.buildReplayFromDetail(detail, order, { A: { '3': 2000, '4': 5000, '5': 10000 } });
+if (rp.rounds[0].winText !== '0.40') throw new Error('winText double multiplied: ' + rp.rounds[0].winText);
+var frames = rs.buildRoundMotionFrames(rp.rounds[0], rp.finalBoard, false, rp.gameCode);
+if (frames.length !== 5) throw new Error('expected 5 beats for gemfall, got ' + frames.length);
+if (frames[1].board.midBoard[0][1] !== 'S') throw new Error('beat 2 should flip A_GOLD to S');
+if (frames[2].board.midBoard[1][1] !== 'S') throw new Error('beat 3 should drop flipped S to (1,1)');
+if (frames[4].stats.scatterCount !== 2) throw new Error('beat 5 scatterCount mismatch: ' + frames[4].stats.scatterCount);
+
+var cruiseFrames = rs.buildRoundMotionFrames({
+  board: { topBoard: [], midBoard: [['demo_B', 'demo_B', 'demo_B', 'demo_K', 'demo_Q', 'demo_J']] },
+  wins: [{ mainCells: [{ row: 0, col: 0 }, { row: 0, col: 1 }, { row: 0, col: 2 }], topCells: [] }],
+  removed: [{ row: 0, col: 0 }, { row: 0, col: 1 }, { row: 0, col: 2 }],
+  topRemoved: [],
+  hasExplicitRemoved: true,
+  moves: [],
+  topMoves: [],
+  placed: [{ cell: { row: 0, col: 0 }, symbol: 'demo_A' }, { cell: { row: 0, col: 1 }, symbol: 'demo_A' }, { cell: { row: 0, col: 2 }, symbol: 'demo_A' }],
+  topPlaced: [],
+}, { topBoard: [], midBoard: [] }, false, 'casual-cascade-cruise');
+if (cruiseFrames.length !== 4) throw new Error('expected 4 beats for cruise, got ' + cruiseFrames.length);
+
+if (rg.RULE_GUIDE_GAMES.gemfall.scenes.length !== 5) throw new Error('expected 5 rule guide scenes for gemfall');
+if (!ji.lookupFieldMeaning('transforms', 'data.spin.cascades[0].transforms')) throw new Error('missing transforms doc');
+if (!ji.lookupFieldMeaning('wild_assignments', 'data.spin.cascades[0].wild_assignments')) throw new Error('missing wild_assignments doc');
+"""
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+            tf_path = tf.name
+            tf.write(
+                "var window = this;\n"
+                "var document = { addEventListener:function(){}, getElementById:function(){return null;}, "
+                "querySelectorAll:function(){return [];}, createElement:function(){return {style:{},appendChild:function(){},querySelector:function(){return null;},querySelectorAll:function(){return [];},addEventListener:function(){}};} , body:{dataset:{},appendChild:function(){}} };\n"
+                "var localStorage = { getItem:function(){return null;}, setItem:function(){} };\n"
+                "var navigator = {};\n"
+                "var setTimeout = this.setTimeout || function(){return 1;};\n"
+                "var clearTimeout = this.clearTimeout || function(){};\n"
+            )
+            for jf in js_files:
+                with open(os.path.join(web_dir, jf), encoding="utf-8") as fp:
+                    src = fp.read()
+                # 先对所有 5 个文件（含 app.js）做严格语法编译检查
+                tf.write(f"new Function({json.dumps(src)});\n")
+                if jf != "app.js":
+                    tf.write(src + "\n")
+            tf.write(shared_assert_js + "\n")
+            tf.write("if (typeof console !== 'undefined' && console.log) console.log('JS_PROBE_OK'); else print('JS_PROBE_OK');\n")
+
+        try:
+            runner = [node_bin, tf_path] if node_bin else [jsc_bin, tf_path]
+            pr = subprocess.run(runner, capture_output=True, text=True)
+            self.assertEqual(pr.returncode, 0, msg=f"JS probe failed: {pr.stdout}\n{pr.stderr}")
+            self.assertIn("JS_PROBE_OK", pr.stdout)
+        finally:
+            if os.path.exists(tf_path):
+                os.remove(tf_path)
 
 
 if __name__ == "__main__":

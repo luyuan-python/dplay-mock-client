@@ -32,7 +32,7 @@
         </div>
 
         <button id="btn-onboarding-guide" class="btn btn-primary btn-sm" title="零基础必看：5大服务架构图 + 7步全链路流程 + 黑话词典 + 报错急救表">🧭 零基础导览</button>
-        <button id="btn-rule-guide" class="btn btn-warn btn-sm" title="打开双游戏 8 幕交互式动态玩法指南（含大白话与接口字段对照）">🎬 动态玩法指南</button>
+        <button id="btn-rule-guide" class="btn btn-warn btn-sm" title="打开三游戏交互式动态玩法指南（含大白话与接口字段对照）">🎬 动态玩法指南</button>
         <button id="btn-theme-toggle" class="btn btn-ghost btn-sm" title="切换深色 / 浅色模式">☀️ 切浅色</button>
       </div>
     </header>
@@ -284,6 +284,7 @@
               <select id="sel-game">
                 <option value="casual-cascade-voyage">远航连消 (casual-cascade-voyage · 4×6+顶部4格)</option>
                 <option value="casual-cascade-cruise">邮轮实体轴带 (casual-cascade-cruise · 4×6+免费局)</option>
+                <option value="casual-cascade-gemfall">宝石狂潮 (casual-cascade-gemfall · 4×5+镀金转夺宝+可追加免费)</option>
               </select>
             </div>
             <div class="field">
@@ -348,9 +349,10 @@
         <!-- 免费旋转进度条（cruise 触发免费局时显示） -->
         <div id="freespin-banner" class="card freespin-card hidden">
           <div class="fs-header">
-            <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <span class="pill pill-gold">🎁 免费旋转进行中（不扣本金，末转合并派奖）</span>
               <strong id="fs-progress-text">剩余 8 / 8 次</strong>
+              <span id="fs-retrigger-pill" class="pill pill-green hidden"></span>
             </div>
             <div class="fs-money">
               <span>主转暂存：<strong id="fs-base-win">0.00</strong></span>
@@ -386,6 +388,10 @@
             </div>
           </div>
 
+          <!-- 宝石狂潮专属：双模式连消倍率阶梯实时高亮条 + 大奖分级庆典条 -->
+          <div id="gemfall-ladder-bar" class="gf-ladder-bar hidden" aria-label="连消倍率阶梯"></div>
+          <div id="win-tier-banner" class="gf-win-tier hidden" aria-live="polite"></div>
+
           <!-- 盘面舞台（对齐 dplay-admin-webapp 深蓝金边视觉舞台） -->
           <div class="board-stage">
             <!-- 顶部横轴（voyage 专属，与主盘面 col 1..4 精准对齐） -->
@@ -394,17 +400,31 @@
               <div id="top-board-grid" class="grid-6 top-grid"></div>
             </div>
 
-            <!-- 主盘面 4x6 -->
+            <!-- 主盘面 4x6 / 4x5 -->
             <div class="board-section-label" id="mid-board-label">中间主盘面 <code>mid_board[row][col]</code>（4 行 × 6 列，消除后往下掉 ↓，顶部补新符号）</div>
             <div id="mid-board-grid" class="grid-6 mid-grid"></div>
+
+            <!-- 点击任意盘面格子弹出的符号动态赔率与特殊机制预览卡（策划 4.2 -> 11） -->
+            <div id="cell-preview-card" class="gf-cell-preview hidden"></div>
           </div>
 
-          <!-- 主操作栏：Spin / 自动转 / 消除步骤播放器 -->
+          <!-- 主操作栏：Spin / 自动转（含次数显示与止盈止损） / 消除步骤播放器 -->
           <div class="spin-toolbar">
             <div class="spin-primary-actions">
               <button id="btn-spin" class="btn btn-spin">▶ 旋转 Spin</button>
-              <button id="btn-auto-spin" class="btn btn-secondary">🔁 自动连转 5 次</button>
-              <button id="btn-stop-auto" class="btn btn-danger hidden">⏹ 停止自动转</button>
+              <div class="gf-auto-box">
+                <select id="sel-auto-count" class="select-sm" aria-label="自动旋转次数" title="预设自动旋转次数（开启后主 SPIN 按钮实时显示剩余次数）">
+                  <option value="5">自动 5 次</option>
+                  <option value="10" selected>自动 10 次</option>
+                  <option value="25">自动 25 次</option>
+                  <option value="50">自动 50 次</option>
+                  <option value="100">自动 100 次</option>
+                </select>
+                <input id="inp-auto-stop-win" type="text" class="gf-auto-inp" placeholder="单次赢≥停" title="止盈阈值：单次赢分 >= 该值时停止自动转（留空不限制）" />
+                <input id="inp-auto-stop-bal" type="text" class="gf-auto-inp" placeholder="余额≤停" title="止损阈值：结算后余额 <= 该值时停止自动转（留空不限制）" />
+                <button id="btn-auto-spin" class="btn btn-secondary">🔁 自动连转</button>
+                <button id="btn-stop-auto" class="btn btn-danger hidden">⏹ 停止自动转</button>
+              </div>
             </div>
 
             <div class="replay-controls" id="replay-controls">

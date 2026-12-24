@@ -158,9 +158,94 @@
         },
       ],
     },
+    gemfall: {
+      id: 'gemfall',
+      gameCode: 'casual-cascade-gemfall',
+      name: '宝石狂潮',
+      icon: '💎',
+      tagline: '4×5 宝石盘 · 1024 路 · 第 2/3/4 列镀金原地转夺宝 · 双阶梯 · 免费无限追加',
+      summaryBadges: ['4×5 共 1024 路', '第 2/3/4 列镀金转 S', '单格 WILD 排他择高', '阶梯 [1,2,3,5]/[2,4,6,10]', '免费无限 Retrigger'],
+      scenes: [
+        {
+          id: 'gf-gold-layout',
+          stepNo: 1,
+          tabLabel: '4×5 与镀金框',
+          title: '第 1 幕 · 4×5 宝石盘面与「第 2/3/4 列专属镀金框」',
+          badge: '盘面与镀金',
+          plainText:
+            '宝石狂潮采用 5 列 × 4 行宝石盘（理论最高 4^5 = 1024 路）。普通宝石共 8 种（A~H），其中只有中间「第 2、3、4 列」抽出的普通宝石有概率带流光金框（A_GOLD~H_GOLD）；最左第 1 列、最右第 5 列以及百搭 W、夺宝 S 永远不会镀金。算奖时镀金宝石与同名普通宝石合并算路！',
+          devMapping: [
+            { field: 'layout = {rows:4, cols:5}', desc: '主盘 4 行 × 5 列（无顶轴），max_ways = 1024' },
+            { field: 'symbols[].base_id & gold', desc: 'A_GOLD 显式下发 base_id:"A", gold:true，前端无需做字符串切分' },
+            { field: 'rules.gold_reels = [1,2,3]', desc: '0 起算列下标：仅中间第 2、3、4 列可生成镀金宝石' },
+          ],
+          stageKind: 'gemfall_gold_layout',
+        },
+        {
+          id: 'gf-ways-order',
+          stepNo: 2,
+          tabLabel: '1024 路与赔率升序',
+          title: '第 2 幕 · 连续列相乘算路 & 同轮按基础赔率从小到大排列',
+          badge: '算分公式',
+          plainText:
+            '左起连续 3~5 列命中同种宝石（普通与镀金合并计数）即中奖。若同一轮同时有多种宝石中奖，严格按该符号当次连数的「基础赔率从小到大」依次排列结算；每一项奖金都先把当轮连消倍率乘进去，再除以 10000 独立向下取整到分！',
+          devMapping: [
+            { field: 'wins[] 排序规则', desc: '同轮多符号按 wins[].odds 从小到大升序排列（同赔率按 symbol 升序）' },
+            { field: 'wins[].pay 唯一锁定公式', desc: 'floor(总注分 × odds × ways × multiplier ÷ 10000)，单项已含当轮倍率' },
+            { field: 'cascades[i].win', desc: '直接等于本轮 Σ wins[].pay（切勿在前端二次再乘 multiplier！）' },
+          ],
+          stageKind: 'gemfall_ways_order',
+        },
+        {
+          id: 'gf-wild-policy',
+          stepNo: 3,
+          tabLabel: '单格 WILD 排他择高',
+          title: '第 3 幕 · 一格百搭只帮一家！单格 WILD 排他择高绑定',
+          badge: '百搭策略',
+          plainText:
+            '当第 2 列的一颗 🌈 百搭 W 同时能帮「♦️红宝 A（1 路=1000）」和「🔷蓝宝 B（2 路=1600）」接通 3 连时，这颗 W 不能一鱼两吃！系统自动对比整组总赔付（1600 > 1000），把 W 排他绑定给蓝宝 B（若总赔付打平则选字母序更小的 A<B<...<H）；而没用到这颗 W 的自然 3 连（如绿晶 C）照常独立发奖！',
+          devMapping: [
+            { field: 'rules.wild_win_policy', desc: '"max_total_pay"：单格 W 排他归属总赔付最高的 1 种符号，平局取小 ID' },
+            { field: 'cascades[i].wild_assignments', desc: '显式输出 [{cell:{row:0,col:1}, as:"B"}]，前端直接据此播连线动画' },
+            { field: 'rules.allow_pure_wild = true', desc: '纯 W 连续 3~5 列时，仅按最高赔率红宝 A 独立结算 1 次' },
+          ],
+          stageKind: 'gemfall_wild_policy',
+        },
+        {
+          id: 'gf-transform-drop',
+          stepNo: 4,
+          tabLabel: '镀金转 S 并下落',
+          title: '第 4 幕 · 镀金宝石中奖不消失！原地翻转为 🌟夺宝 S 并随重力下落',
+          badge: '核心特色',
+          plainText:
+            '这是宝石狂潮最爽的核心机制：普通宝石和百搭中奖后会炸掉留出空洞（removed），但「参与中奖的 ✨镀金宝石不会消除」——它会在原地褪去金框直接翻转为一颗 🌟夺宝 S（transforms），紧接着和上方未消除的宝石一起受重力垂直掉到底部，永久留在盘面上帮你凑免费局！',
+          devMapping: [
+            { field: 'cascades[i].transforms', desc: '[{cell:{row,col}, from:"A_GOLD", to:"S"}]，镀金中奖格绝不进 removed！' },
+            { field: 'cascades[i].moves', desc: '基于转换完成后的盘面搬运，刚翻出的 S 会随下方空洞正常下落' },
+            { field: 'cascades[i].placed', desc: '列顶补入新宝石（由于镀金格未消失留场，该列顶补数量相应少 1 格）' },
+          ],
+          stageKind: 'gemfall_transform_drop',
+        },
+        {
+          id: 'gf-ladder-retrigger',
+          stepNo: 5,
+          tabLabel: '双阶梯与无限追加',
+          title: '第 5 幕 · 免费局阶梯翻倍 [2,4,6,10] & 无上限 Retrigger 追加',
+          badge: '免费与倍增',
+          plainText:
+            '连消停盘后，场上共有 3 / 4 / 5 / 6+ 颗 🌟夺宝 S（含刚由镀金变出来的！）即送 10 / 12 / 14 / 16 次免费旋转。进入免费局后连消倍率阶梯直接从 [×1,×2,×3,×5] 翻倍升级为 [×2,×4,×6,×10]！免费期间某转停盘若再次凑满 ≥3 颗 S，继续追加 +10~+16 次，无上限累加，全部打完一次性派彩入账！',
+          devMapping: [
+            { field: 'rules.ladder / free_ladder', desc: '主游戏 [1, 2, 3, 5] vs 免费模式 [2, 4, 6, 10]（第 4+ 轮封顶 ×5 / ×10）' },
+            { field: 'initial_spins + extra_spins', desc: 'free_spin 显式拆分初始赠送与累计追加次数，总和恒等于 total_spins' },
+            { field: '压哨 Retrigger 守恒', desc: '哪怕在 remaining_spins=1 最后一转触发追加，也会无缝续命不提前结单' },
+          ],
+          stageKind: 'gemfall_ladder_retrigger',
+        },
+      ],
+    },
   };
 
-  const RULE_GUIDE_LIST = [RULE_GUIDE_GAMES.cruise, RULE_GUIDE_GAMES.voyage];
+  const RULE_GUIDE_LIST = [RULE_GUIDE_GAMES.gemfall, RULE_GUIDE_GAMES.cruise, RULE_GUIDE_GAMES.voyage];
 
   const STRIP_DEMO_SYMBOLS = {
     6: { icon: '👑', name: 'K', tone: 'rg-sym-demo_K' },
@@ -225,6 +310,36 @@
       '③ 第 3 轮连消：符号合计 5.00 × 连消倍数 3 = +15.00 SC',
       '④ 第 4 轮连消：符号合计 4.00 × 连消倍数 5 = +20.00 SC（本转累计 +51.00）',
     ],
+    gemfall_gold_layout: [
+      '① 4 行 × 5 列宝石盘：最高 4×4×4×4×4 = 1,024 路',
+      '② 第 1 列与第 5 列永远只出普通宝石（绝不出现金框）',
+      '③ 中间第 2、3、4 列的普通宝石按概率披上 ✨流光金框（A_GOLD~H_GOLD）',
+      '④ 算路时 A_GOLD 与普通 A 完全等价合并计数，接口显式带 base_id:"A", gold:true',
+    ],
+    gemfall_ways_order: [
+      '① 同轮同时命中 2 种宝石：🌸粉钻 G（3连 odds=800）与 ♦️红宝 A（3连 odds=1000）',
+      '② 严格按基础赔率从小到大排列：先排 🌸粉钻 G(800)，再排 ♦️红宝 A(1000)',
+      '③ 单项先乘本轮连消倍率（如 ×2）再独立 ÷10000 向下取整到分',
+      '④ 本轮奖金 cascades[i].win = Σ wins[].pay（前端切勿二次再乘倍率！）',
+    ],
+    gemfall_wild_policy: [
+      '① 第 2 列出现 1 颗 🌈百搭 W：既能连 ♦️红宝 A，也能连 🔷蓝宝 B',
+      '② 候选比大小：帮红宝 A 得 1 路(1000) vs 帮蓝宝 B 得 2 路(1600) → 1600 胜出！',
+      '③ W 排他绑定给 🔷蓝宝 B（wild_assignments:[{cell:(0,1), as:"B"}]），红宝断在 2 连',
+      '④ 下方 💚绿晶 C 不依赖该 W 自成自然 3 连(600)，照常独立并存发奖！',
+    ],
+    gemfall_transform_drop: [
+      '① 第 2 列命中 2 格：(0,1)✨镀金红宝 A_GOLD 与 (2,1)普通红宝 A',
+      '② 分道扬镳：(2,1)普通 A 消除留洞（removed）；(0,1)A_GOLD 原地翻转为 🌟夺宝 S（transforms）！',
+      '③ 重力下落：刚变出来的 🌟夺宝 S 与中间未消旧格一起往下掉填洞（moves ↓）',
+      '④ 列顶补位：因镀金格转 S 留在场上，本列只需从顶部补入 1 颗新宝石（placed ↓）',
+    ],
+    gemfall_ladder_retrigger: [
+      '① 停盘集齐 3 / 4 / 5 / 6+ 颗 🌟S → 触发 10 / 12 / 14 / 16 次免费旋转（仅主转扣 1 次本金）',
+      '② 免费局连消阶梯直接翻倍：[×1, ×2, ×3, ×5] 升级为 [×2, ×4, ×6, ×10]！',
+      '③ 免费内某转停盘再次集齐 ≥3 颗 🌟S → 无限 Retrigger 追加 +10/+12/+14/+16 次！',
+      '④ 剩余次数真正归 0 时：主转 + 全部免费转累计奖金一次性合并派入钱包',
+    ],
   };
 
   function esc(s) {
@@ -263,6 +378,7 @@
 
   function resolveRuleGuideGameId(gameCode, hasTopBoard) {
     const normalized = String(gameCode || '').trim().toLowerCase();
+    if (normalized.includes('gemfall')) return 'gemfall';
     if (normalized.includes('voyage')) return 'voyage';
     if (normalized.includes('cruise')) return 'cruise';
     if (hasTopBoard) return 'voyage';
@@ -687,8 +803,213 @@
       </div>`;
   }
 
+  function renderGemfallGoldLayoutStage(phase) {
+    const board = [
+      ['A', 'B_GOLD', 'A', 'E', 'F'],
+      ['C', 'D', 'C_GOLD', 'W', 'G'],
+      ['E', 'A_GOLD', 'F', 'D_GOLD', 'H'],
+      ['G', 'H', 'B', 'C', 'S'],
+    ];
+    const meta = {
+      A: { icon: '♦️', name: '红宝A', cls: 'gf-sym-A' },
+      B: { icon: '🔷', name: '蓝宝B', cls: 'gf-sym-B' },
+      C: { icon: '💚', name: '绿晶C', cls: 'gf-sym-C' },
+      D: { icon: '🔮', name: '紫晶D', cls: 'gf-sym-D' },
+      E: { icon: '🔶', name: '琥珀E', cls: 'gf-sym-E' },
+      F: { icon: '💠', name: '青金F', cls: 'gf-sym-F' },
+      G: { icon: '🌸', name: '粉钻G', cls: 'gf-sym-G' },
+      H: { icon: '🤍', name: '白晶H', cls: 'gf-sym-H' },
+      W: { icon: '🌈', name: '百搭W', cls: 'gf-sym-W' },
+      S: { icon: '🌟', name: '夺宝S', cls: 'gf-sym-S' },
+    };
+    const cells = [];
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 5; c++) {
+        const raw = board[r][c];
+        const isGold = raw.endsWith('_GOLD');
+        const base = raw.replace('_GOLD', '');
+        const m = meta[base];
+        const isEdge = c === 0 || c === 4;
+        const isMid = c >= 1 && c <= 3;
+        const focus = (phase === 1 && isEdge) || (phase >= 2 && isGold) || (phase === 3 && base === 'A');
+        const dim = (phase === 1 && isMid) || (phase === 2 && !isGold) || (phase === 3 && base !== 'A');
+        cells.push(`<div class="rg-cell ${m.cls}${isGold ? ' gf-gold-frame' : ''}${focus ? ' rg-ring-amber rg-anim-pop' : ''}${dim ? ' rg-cell-dim' : ''}" style="height:40px;position:relative;">
+          ${isGold ? '<span class="gf-gold-tag">✨金</span>' : ''}
+          <span>${m.icon}</span>
+          <span style="font-size:8.5px;">${isGold ? `金${m.name}` : m.name}</span>
+        </div>`);
+      }
+    }
+    const colHeaders = ['列1 (无金)', '列2 ✨镀金列', '列3 ✨镀金列', '列4 ✨镀金列', '列5 (无金)'];
+    return `
+      <div>
+        <div class="rg-board-box">
+          <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:6px;">
+            ${colHeaders.map((h, ci) => `<div class="rg-col-count ${ci >= 1 && ci <= 3 ? 'ok' : ''}">${h}</div>`).join('')}
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;">${cells.join('')}</div>
+        </div>
+        <div class="rg-formula-bar">
+          ${phase === 3
+            ? '<span class="rg-mono-sky">算路等价合并：列1 普通♦️A(1格) × 列2 ✨镀金♦️A_GOLD(1格) × 列3 普通♦️A(1格) = <b>红宝 A 3连·1路</b>！</span>'
+            : '<span>规则铁律：仅 <code>gold_reels = [1, 2, 3]</code>（第 2/3/4 列）的普通宝石可镀金；第 1/5 列与 W/S 永不镀金。</span>'}
+        </div>
+      </div>`;
+  }
+
+  function renderGemfallWaysOrderStage(phase) {
+    const items = [
+      { rank: 1, icon: '🌸', name: '粉钻玫瑰 G', streak: '3连 · 2路', odds: 200, mult: 2, pay: '0.08', cls: 'gf-sym-G' },
+      { rank: 2, icon: '♦️', name: '绯红宝石 A', streak: '3连 · 1路', odds: 1000, mult: 2, pay: '0.20', cls: 'gf-sym-A' },
+    ];
+    return `
+      <div class="rg-col-stack">
+        <div class="rg-grid2">
+          ${items.map((it, idx) => {
+            const lit = phase === 0 || (phase === 1 && idx === 0) || (phase >= 2);
+            return `<div class="rg-step-card ${lit ? 'active rg-anim-pop' : ''}">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <span class="pill ${it.cls}">${it.icon} ${it.name}</span>
+                <code class="rg-inline-gold">顺位 #${it.rank} · odds=${it.odds}</code>
+              </div>
+              <div style="margin-top:6px;font-family:ui-monospace,monospace;font-size:11.5px;">
+                ${it.streak} · 连消 ×${it.mult}<br/>
+                floor(总注 1.00 × ${it.odds} × ${idx === 0 ? 2 : 1}路 × ×${it.mult} ÷ 10000) = <b style="color:#fde047;">+${it.pay} SC</b>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+        <div class="rg-formula-bar">
+          <div>① 排序规则：<code>odds=200 (G) &lt; odds=1000 (A)</code> → <b>wins[0] 必为粉钻 G，wins[1] 必为红宝 A</b>（从小到大依次消除）。</div>
+          <div style="color:#6ee7b7;margin-top:4px;">② 本轮小计：<code>cascades[i].win = 0.08 + 0.20 = +0.28 SC</code>（每项已在 floor 内乘过 ×2，绝不二次再乘！）。</div>
+        </div>
+      </div>`;
+  }
+
+  function renderGemfallWildPolicyStage(phase) {
+    const grid = [
+      ['♦️ A', '🌈 W', '♦️ A', '·', '·'],
+      ['🔷 B', '·', '🔷 B', '·', '·'],
+      ['🔷 B', '·', '·', '·', '·'],
+      ['💚 C', '💚 C', '💚 C', '·', '·'],
+    ];
+    const cells = [];
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 5; c++) {
+        const txt = grid[r][c];
+        const isW = r === 0 && c === 1;
+        const isA = r === 0 && (c === 0 || c === 2);
+        const isB = (r === 1 && (c === 0 || c === 2)) || (r === 2 && c === 0);
+        const isC = r === 3 && c <= 2;
+        let cls = 'rg-cell';
+        if (isW) cls += ' gf-sym-W rg-ring-white rg-anim-pop';
+        else if (isB) cls += ` gf-sym-B ${phase >= 1 ? 'rg-ring-amber rg-anim-pop' : ''}`;
+        else if (isA) cls += ` gf-sym-A ${phase >= 2 ? 'rg-cell-dim' : ''}`;
+        else if (isC) cls += ` gf-sym-C ${phase === 3 ? 'rg-ring-green rg-anim-pop' : ''}`;
+        const label = isW && phase >= 2 ? '🌈 W→B' : txt;
+        cells.push(`<div class="${cls}" style="height:38px;"><span>${label}</span></div>`);
+      }
+    }
+    return `
+      <div>
+        <div class="rg-board-box">
+          <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;">${cells.join('')}</div>
+        </div>
+        <div class="rg-formula-bar">
+          ${phase === 0 ? '<div>问题：(0,1) 只有 1 颗 🌈W，既能帮 ♦️红宝 A 凑 3 连，也能帮 🔷蓝宝 B 凑 3 连，归谁？</div>' : ''}
+          ${phase === 1 ? '<div class="rg-mono-sky">比总赔付：帮 ♦️A = 1×1×1 路 × 1000 = <b>1000</b> vs 帮 🔷B = 2×1×1 路 × 800 = <b>1600</b> → <b>1600 更高！</b></div>' : ''}
+          ${phase === 2 ? '<div>排他裁决：<code>wild_assignments = [{cell:(0,1), as:"B"}]</code>（若总分打平则按 <code>A&lt;B&lt;...&lt;H</code> 取较小 ID）！</div>' : ''}
+          ${phase === 3 ? '<div style="color:#6ee7b7;">独立并存：第 4 行 💚绿晶 C 完全没用到这颗 W，自然 3 连照常独立结算！</div>' : ''}
+        </div>
+      </div>`;
+  }
+
+  function renderGemfallTransformDropStage(phase) {
+    const colSlots = phase === 0 ? [
+      { tag: 'row 0', text: '♦️ 镀金红宝 A_GOLD ✨', cls: 'rg-tile gf-sym-A gf-gold-frame rg-ring-amber' },
+      { tag: 'row 1', text: '🔮 紫晶 D（未中奖）', cls: 'rg-tile gf-sym-D' },
+      { tag: 'row 2', text: '♦️ 普通红宝 A ✨', cls: 'rg-tile gf-sym-A rg-ring-amber' },
+      { tag: 'row 3', text: '🤍 白晶 H（未中奖）', cls: 'rg-tile gf-sym-H' },
+    ] : phase === 1 ? [
+      { tag: 'transforms', text: '🌟 原地变夺宝 S（不消除！）', cls: 'rg-tile gf-sym-S rm-transform' },
+      { tag: 'row 1', text: '🔮 紫晶 D（保留）', cls: 'rg-tile gf-sym-D' },
+      { tag: 'removed', text: '💥 普通 A 消除留洞', cls: 'rg-tile rg-tile-vanish rg-anim-vanish' },
+      { tag: 'row 3', text: '🤍 白晶 H（不动）', cls: 'rg-tile gf-sym-H' },
+    ] : phase === 2 ? [
+      { tag: '顶部空洞', text: '等待顶补 1 格…', cls: 'rg-tile-hole' },
+      { tag: 'moves ↓', text: '🌟 刚转出的夺宝 S 下落 ↓', cls: 'rg-tile gf-sym-S rg-ring-sky rg-anim-drop' },
+      { tag: 'moves ↓', text: '🔮 紫晶 D 下落 ↓', cls: 'rg-tile gf-sym-D rg-ring-sky rg-anim-drop' },
+      { tag: 'row 3', text: '🤍 白晶 H（底部）', cls: 'rg-tile gf-sym-H' },
+    ] : [
+      { tag: 'placed ↓', text: '🔷 新补蓝宝 B（绿框新）', cls: 'rg-tile gf-sym-B rg-ring-green rg-anim-drop' },
+      { tag: '留场夺宝', text: '🌟 夺宝 S（永久留场凑免费！）', cls: 'rg-tile gf-sym-S rg-ring-amber' },
+      { tag: 'row 2', text: '🔮 紫晶 D', cls: 'rg-tile gf-sym-D' },
+      { tag: 'row 3', text: '🤍 白晶 H', cls: 'rg-tile gf-sym-H' },
+    ];
+
+    return `
+      <div class="rg-two-col">
+        <div class="rg-window-box" style="width:228px;">
+          <div class="rg-window-head">
+            <span>第 2 列（镀金列）单列放大</span>
+            <span class="rg-mono">步骤 ${phase + 1}/4</span>
+          </div>
+          <div class="rg-window-rows">
+            ${colSlots.map((s) => s.cls === 'rg-tile-hole'
+              ? `<div class="rg-tile-hole">${esc(s.text)}</div>`
+              : `<div class="${s.cls}"><span class="rg-tile-tag">${esc(s.tag)}</span><span>${esc(s.text)}</span></div>`).join('')}
+          </div>
+        </div>
+        <div class="rg-step-list">
+          <div class="rg-step-card${phase === 0 ? ' active' : ''}"><b>① 命中判定：</b>镀金 <code>A_GOLD</code> 与普通 <code>A</code> 同时命中红宝连线。</div>
+          <div class="rg-step-card${phase === 1 ? ' active' : ''}"><b>② 转换 vs 消除：</b>普通 <code>A</code> 进 <code>removed</code> 消失；<code>A_GOLD</code> 进 <code>transforms</code> 原地变 <code>S</code>！</div>
+          <div class="rg-step-card${phase === 2 ? ' active' : ''}"><b>③ 同步下落：</b>刚变出的 <code>🌟S</code> 与 <code>🔮D</code> 一起按 <code>moves</code> 下落填补 <code>row 2</code> 的空洞。</div>
+          <div class="rg-step-card${phase === 3 ? ' active' : ''}"><b>④ 顶补 1 格：</b>本列命中 2 格但 1 格转 S 留场，因此列顶 <code>placed</code> 严格只补 1 格！</div>
+        </div>
+      </div>`;
+  }
+
+  function renderGemfallLadderRetriggerStage(phase) {
+    const baseLadder = [1, 2, 3, 5];
+    const freeLadder = [2, 4, 6, 10];
+    return `
+      <div class="rg-col-stack">
+        <div class="rg-grid2">
+          <div class="rg-step-card${phase === 0 ? ' active rg-anim-pop' : ''}">
+            <div class="rg-gold-bold">① 夺宝触发档位（6+ 封顶 16 次）</div>
+            <div style="margin-top:4px;font-family:ui-monospace,monospace;">3颗🌟→10次 · 4颗🌟→12次 · 5颗🌟→14次 · 6+颗🌟→16次</div>
+          </div>
+          <div class="rg-step-card purple${phase === 1 ? ' active rg-anim-pop' : ''}">
+            <div class="rg-gold-bold">② 免费模式阶梯直接 ×2 翻倍</div>
+            <div style="margin-top:4px;font-family:ui-monospace,monospace;">
+              主游戏：[${baseLadder.map((x) => `×${x}`).join(' → ')}]<br/>
+              <span style="color:#fde047;">免费局：[${freeLadder.map((x) => `×${x}`).join(' → ')}]</span>
+            </div>
+          </div>
+          <div class="rg-step-card purple${phase === 2 ? ' active rg-anim-pop' : ''}">
+            <div class="rg-gold-bold">③ 免费内无上限 Retrigger 追加</div>
+            <div style="margin-top:4px;font-family:ui-monospace,monospace;">
+              initial_spins(10) + extra_spins(+10) = total_spins(20)<br/>
+              压哨最后 1 转命中：remaining = 1 − 1 + 10 = 10（无缝续命）
+            </div>
+          </div>
+          <div class="rg-step-card${phase === 3 ? ' active rg-anim-pop' : ''}">
+            <div class="rg-gold-bold">④ 账务铁律：主转扣 1 次，末转合并派彩</div>
+            <div style="margin-top:4px;font-family:ui-monospace,monospace;">
+              免费期间不扣费（sku="free"），remaining_spins=0 时一次性结算 base_win + free_win
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
   function renderStage(kind, phase) {
     switch (kind) {
+      case 'gemfall_gold_layout': return renderGemfallGoldLayoutStage(phase);
+      case 'gemfall_ways_order': return renderGemfallWaysOrderStage(phase);
+      case 'gemfall_wild_policy': return renderGemfallWildPolicyStage(phase);
+      case 'gemfall_transform_drop': return renderGemfallTransformDropStage(phase);
+      case 'gemfall_ladder_retrigger': return renderGemfallLadderRetriggerStage(phase);
       case 'cruise_reel': return renderCruiseReelStage(phase);
       case 'cruise_drop': return renderCruiseDropStage(phase);
       case 'cruise_ways': return renderCruiseWaysStage(phase);
@@ -762,7 +1083,7 @@
             </div>
           </div>
 
-          <div class="rg-scene-tabs">
+          <div class="rg-scene-tabs" style="grid-template-columns:repeat(${game.scenes.length}, minmax(0, 1fr));">
             ${game.scenes.map((sc, idx) => `<button type="button" class="rg-scene-tab${idx === state.sceneIdx ? ' active' : ''}" data-rg-scene="${idx}">
               <div class="rg-scene-step">第 ${sc.stepNo} 幕 · ${esc(sc.badge)}</div>
               <div class="rg-scene-label">${esc(sc.tabLabel)}</div>

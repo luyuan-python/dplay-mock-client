@@ -27,6 +27,33 @@
     demo_Scatter: { icon: '🌟', name: 'Scatter', cls: 'rg-sym-demo_Scatter' },
   };
 
+  // 💎 宝石狂潮（casual-cascade-gemfall）专属 18 符号视觉映射（按 gameCode 严格隔离，绝不污染 voyage 的 A/W/S）
+  const GEMFALL_BASE_GEMS = {
+    A: { icon: '♦️', name: '绯红宝石', short: '红宝', cls: 'gf-sym-A' },
+    B: { icon: '🔷', name: '皇家蓝宝', short: '蓝宝', cls: 'gf-sym-B' },
+    C: { icon: '💚', name: '祖母绿晶', short: '绿晶', cls: 'gf-sym-C' },
+    D: { icon: '🔮', name: '深邃紫晶', short: '紫晶', cls: 'gf-sym-D' },
+    E: { icon: '🔶', name: '璀璨琥珀', short: '琥珀', cls: 'gf-sym-E' },
+    F: { icon: '💠', name: '海蓝青金', short: '青金', cls: 'gf-sym-F' },
+    G: { icon: '🌸', name: '粉钻玫瑰', short: '粉钻', cls: 'gf-sym-G' },
+    H: { icon: '🤍', name: '月光白晶', short: '白晶', cls: 'gf-sym-H' },
+  };
+  const GEMFALL_SYMBOL_META = {
+    W: { icon: '🌈', name: '彩虹百搭', short: '百搭W', cls: 'gf-sym-W', gold: false, baseId: 'W' },
+    S: { icon: '🌟', name: '星耀夺宝', short: '夺宝S', cls: 'gf-sym-S', gold: false, baseId: 'S' },
+  };
+  Object.entries(GEMFALL_BASE_GEMS).forEach(([k, g]) => {
+    GEMFALL_SYMBOL_META[k] = { ...g, gold: false, baseId: k };
+    GEMFALL_SYMBOL_META[`${k}_GOLD`] = {
+      icon: g.icon,
+      name: `镀金${g.short}`,
+      short: `金${g.short}`,
+      cls: `${g.cls} gf-gold-frame`,
+      gold: true,
+      baseId: k,
+    };
+  });
+
   // 来自 dplay-admin-webapp sampleRecords.ts 的 symbols.png 财神精灵图坐标映射 [x, y, w, h]
   const SPRITE_MAP = {
     H1: [82, 2, 70, 70],
@@ -95,6 +122,8 @@
     playTimer: null,
     playbackSpeed: localStorage.getItem('dplay-mock-speed') || '1x',
     autoSpinRemaining: 0,
+    autoSpinActive: false,
+    activeScenario: 'random',
 
     // 抓包日志
     logs: [],
@@ -139,24 +168,36 @@
     return `${neg ? '-' : ''}${Math.floor(v / 100)}.${String(v % 100).padStart(2, '0')}`;
   }
 
-  function symIcon(id) {
-    return SYMBOL_META[id]?.icon || '❓';
+  function isGemfallGame(gameCode = state.currentGame) {
+    return String(gameCode || '').toLowerCase().includes('gemfall');
   }
 
-  function symLabel(id) {
-    return SYMBOL_META[id]?.name || id;
+  function resolveSymbolMeta(id, gameCode = state.currentGame) {
+    const s = String(id || '');
+    if (isGemfallGame(gameCode) || s.endsWith('_GOLD') || /^[B-H]$/.test(s)) {
+      if (GEMFALL_SYMBOL_META[s]) return GEMFALL_SYMBOL_META[s];
+    }
+    return SYMBOL_META[s] || GEMFALL_SYMBOL_META[s] || null;
   }
 
-  function symClass(id) {
-    return SYMBOL_META[id]?.cls || 'rg-sym-K';
+  function symIcon(id, gameCode = state.currentGame) {
+    return resolveSymbolMeta(id, gameCode)?.icon || '❓';
   }
 
-  function renderSymbolVisual(sym) {
-    if (state.iconMode === 'sprite' && SPRITE_MAP[sym]) {
+  function symLabel(id, gameCode = state.currentGame) {
+    return resolveSymbolMeta(id, gameCode)?.name || id;
+  }
+
+  function symClass(id, gameCode = state.currentGame) {
+    return resolveSymbolMeta(id, gameCode)?.cls || 'rg-sym-K';
+  }
+
+  function renderSymbolVisual(sym, gameCode = state.currentGame) {
+    if (!isGemfallGame(gameCode) && state.iconMode === 'sprite' && SPRITE_MAP[sym]) {
       const [x, y, w, h] = SPRITE_MAP[sym];
       return `<span class="sprite-wrap"><span class="sprite-icon" style="width:${w}px;height:${h}px;background-position:-${x}px -${y}px;"></span></span>`;
     }
-    return `<span class="cell-icon">${escHtml(symIcon(sym))}</span>`;
+    return `<span class="cell-icon">${escHtml(symIcon(sym, gameCode))}</span>`;
   }
 
   function applyTheme(theme) {
@@ -306,23 +347,38 @@
     ok('统一外壳 code/msg/timestamp', typeof json.code === 'string' && typeof json.msg === 'string' && typeof json.timestamp === 'number', `code="${json.code}", timestamp=${json.timestamp}`);
     if (status === 200 && json.code === 'ok' && path.endsWith('/spin') && json.data) {
       const d = json.data;
+      const gemfallMode = isGemfallGame(d.game_code || path);
       const cascades = d.spin?.cascades || [];
       let sum = 0;
       let stepSumOk = true;
+      let oddsOrderOk = true;
       for (const c of cascades) {
         const cm = parseMinor(c.win);
         sum += cm;
         if (!d.capped) {
           const wsum = (c.wins || []).reduce((acc, w) => acc + parseMinor(w.pay), 0);
-          if (wsum * (c.multiplier || 1) !== cm) stepSumOk = false;
+          // gemfall 的 wins[].pay 已在单项 floor(bet*odds*ways*mult/10000) 内乘过当轮倍率，c.win == Σwins[].pay
+          const expectedCm = gemfallMode ? wsum : wsum * (c.multiplier || 1);
+          if (expectedCm !== cm) stepSumOk = false;
+        }
+        if (gemfallMode && Array.isArray(c.wins) && c.wins.length > 1) {
+          for (let i = 1; i < c.wins.length; i++) {
+            if (Number(c.wins[i].odds || 0) < Number(c.wins[i - 1].odds || 0)) oddsOrderOk = false;
+          }
         }
       }
       const winMinor = parseMinor(d.win);
       ok('各轮消除奖金之和 == 单转总奖金', sum === winMinor, `Σcascades=${formatMinor(sum)} vs data.win=${d.win}`);
-      ok('每轮中奖明细之和 == 本轮奖金', stepSumOk, d.capped ? '触发 2500x 封顶裁切，豁免未裁切等式' : (stepSumOk ? '全部吻合，一分不差' : '存在偏差'));
+      ok('每轮中奖明细之和 == 本轮奖金', stepSumOk, d.capped ? '触发单转封顶裁切，豁免未裁切等式' : (stepSumOk ? '全部吻合，一分不差' : '存在偏差'));
+      if (gemfallMode) {
+        ok('同轮多符号按基础赔率从小到大排列', oddsOrderOk, oddsOrderOk ? 'wins[].odds 单调非递减' : '存在赔率逆序');
+      }
       if (d.free_spin) {
         const fs = d.free_spin;
         ok('免费局次数守恒 (completed + remaining == total)', fs.completed_spins + fs.remaining_spins === fs.total_spins, `${fs.completed_spins} + ${fs.remaining_spins} == ${fs.total_spins}`);
+        if (fs.initial_spins !== undefined && fs.extra_spins !== undefined) {
+          ok('免费局追加守恒 (initial + extra == total)', fs.initial_spins + fs.extra_spins === fs.total_spins, `${fs.initial_spins} + ${fs.extra_spins} == ${fs.total_spins}`);
+        }
         const bw = parseMinor(fs.base_win);
         const fw = parseMinor(fs.free_win);
         const tw = parseMinor(fs.total_win);
@@ -432,13 +488,19 @@
     grid.innerHTML = state.games.map((g) => {
       const isVoyage = g.game_code.includes('voyage');
       const isCruise = g.game_code.includes('cruise');
-      const icon = isVoyage ? '🚢' : (isCruise ? '🛳️' : '🎰');
+      const isGemfall = g.game_code.includes('gemfall');
+      const icon = isVoyage ? '🚢' : (isCruise ? '🛳️' : (isGemfall ? '💎' : '🎰'));
       const desc = isVoyage
         ? '4×6 主盘 + 顶部 4 格横轴 · 10,000 路 · 百搭 W 替代 · 单转即结'
-        : (isCruise ? '纯 4×6 实体纸圈轴带 · 4,096 路 · 夺宝免费转 · 2,500× 封顶' : `玩法类型：${g.game_type}`);
+        : (isCruise
+          ? '纯 4×6 实体纸圈轴带 · 4,096 路 · 夺宝免费转 · 2,500× 封顶'
+          : (isGemfall
+            ? '4×5 宝石盘 · 1,024 路 · 第 2/3/4 列镀金转夺宝 · 双阶梯 [1,2,3,5]/[2,4,6,10] · 免费无限追加'
+            : `玩法类型：${g.game_type}`));
+      const artCls = isCruise ? 'art-cruise' : (isGemfall ? 'art-gemfall' : 'art-voyage');
       const coverHtml = g.cover_url
         ? `<img class="lobby-card-cover" src="${escHtml(g.cover_url)}" alt="${escHtml(g.game_name)}" onerror="this.style.display='none'" />`
-        : `<div class="lobby-card-art ${isCruise ? 'art-cruise' : 'art-voyage'}"><span>${icon}</span></div>`;
+        : `<div class="lobby-card-art ${artCls}"><span>${icon}</span></div>`;
       return `<div class="lobby-game-card">
         ${coverHtml}
         <div class="lobby-card-body">
@@ -615,9 +677,13 @@
       if (d.game_name) state.paytablesByGame[d.game_name] = d.rules.paytable;
     }
     state.freeSpin = d.free_spin && d.free_spin.active ? d.free_spin : null;
+    state.lastSpinData = null;
+    hideCellPreview();
+    renderScenarioBar();
     renderSkuSelect(d.sku || []);
     renderSkuStudio();
     renderFreeSpinBanner();
+    renderWinTierBanner(null, 0);
     renderEnterParamsPane();
     setParamsTab('enter');
 
@@ -630,6 +696,8 @@
       winTopCells: new Set(),
       placedCells: new Set(),
       placedTopCols: new Set(),
+      transformedMap: new Map(),
+      wildAssignMap: new Map(),
       cascade: null,
       isFinal: false,
       isCapped: false,
@@ -709,9 +777,14 @@
     }
     state.freeSpin = d.free_spin && d.free_spin.active ? d.free_spin : null;
 
+    const activeSkuObj = (state.enterData?.sku || []).find((s) => s.sku === d.sku) || getSelectedSkuObj();
+    const spinBetMinor = activeSkuObj ? parseMinor(activeSkuObj.total) : 0;
+
+    hideCellPreview();
     renderAccount();
     renderFreeSpinBanner();
     renderSkuStudio();
+    renderWinTierBanner(d, spinBetMinor);
     renderSpinParamsPane();
     setParamsTab('spin');
     $('val-last-order').textContent = d.order_id;
@@ -744,6 +817,8 @@
       winTopCells: new Set(),
       placedCells: new Set(),
       placedTopCols: new Set(),
+      transformedMap: new Map(),
+      wildAssignMap: new Map(),
       cascade: null,
       isFinal: cascades.length === 0,
       isCapped: false,
@@ -759,30 +834,45 @@
         for (const cell of (w.cells || [])) winCells.add(`${cell.row},${cell.col}`);
         for (const tc of (w.top_cells || [])) winTopCells.add(tc);
       }
+      const transformedMap = new Map();
+      for (const tf of (c.transforms || [])) {
+        if (tf?.cell) transformedMap.set(`${tf.cell.row},${tf.cell.col}`, tf);
+      }
+      const wildAssignMap = new Map();
+      for (const wa of (c.wild_assignments || [])) {
+        if (wa?.cell) wildAssignMap.set(`${wa.cell.row},${wa.cell.col}`, wa.as);
+      }
       frames.push({
-        label: isCappedRound ? `第 ${i + 1} 轮（封顶停盘）` : `第 ${i + 1} 轮消除（赢 ${c.win}）`,
+        label: isCappedRound ? `第 ${i + 1} 轮（封顶停盘）` : `第 ${i + 1} 轮消除（×${c.multiplier || 1} · 赢 ${c.win}）`,
         top: curTop ? [...curTop] : null,
         mid: curMid.map((r) => [...r]),
         winCells,
         winTopCells,
         placedCells: new Set(),
         placedTopCols: new Set(),
+        transformedMap,
+        wildAssignMap,
         cascade: c,
         isFinal: isCappedRound,
         isCapped: isCappedRound,
       });
 
       if (!isCappedRound) {
-        // 应用消除 + 下落 + 补位得到下一轮盘面
-        const nextMid = curMid.map((r) => [...r]);
+        // 先在命中后基准盘面 postHit 上应用镀金原地转 S（transforms），再应用 removed + moves + placed
+        const postHit = curMid.map((r) => [...r]);
+        for (const tf of (c.transforms || [])) {
+          if (tf?.cell && postHit[tf.cell.row]) {
+            postHit[tf.cell.row][tf.cell.col] = tf.to;
+          }
+        }
+        const nextMid = postHit.map((r) => [...r]);
         const removedSet = new Set((c.removed || []).map((x) => `${x.row},${x.col}`));
         const movedFrom = new Set();
         const movedToMap = new Map();
         for (const mv of (c.moves || [])) {
           movedFrom.add(`${mv.from.row},${mv.from.col}`);
-          movedToMap.set(`${mv.to.row},${mv.to.col}`, curMid[mv.from.row][mv.from.col]);
+          movedToMap.set(`${mv.to.row},${mv.to.col}`, postHit[mv.from.row][mv.from.col]);
         }
-        // 先保留既没被删也没移动的格子，再填 moves 和 placed
         for (let r = 0; r < nextMid.length; r++) {
           for (let col = 0; col < nextMid[r].length; col++) {
             const k = `${r},${col}`;
@@ -826,6 +916,8 @@
             winTopCells: new Set(),
             placedCells,
             placedTopCols,
+            transformedMap: new Map(),
+            wildAssignMap: new Map(),
             cascade: null,
             isFinal: true,
             isCapped: false,
@@ -844,11 +936,41 @@
     const prev = state.currentGame || sel.value;
     if (!state.games.length) return;
     sel.innerHTML = state.games.map((g) => {
-      const hint = g.game_code.includes('voyage') ? '远航连消 · 4×6+顶部4格横轴' : (g.game_code.includes('cruise') ? '邮轮实体轴带 · 4×6+免费局' : g.game_type);
+      const hint = g.game_code.includes('voyage')
+        ? '远航连消 · 4×6+顶部4格横轴'
+        : (g.game_code.includes('cruise')
+          ? '邮轮实体轴带 · 4×6+免费局'
+          : (g.game_code.includes('gemfall') ? '宝石狂潮 · 4×5+镀金转夺宝+可追加免费' : g.game_type));
       return `<option value="${escHtml(g.game_code)}">${escHtml(g.game_name)} (${escHtml(g.game_code)} · ${hint})</option>`;
     }).join('');
     if (state.games.some((g) => g.game_code === prev)) sel.value = prev;
     state.currentGame = sel.value;
+  }
+
+  function renderScenarioBar() {
+    const bar = $('scenario-bar');
+    if (!bar) return;
+    const gemfall = isGemfallGame();
+    const scenarios = gemfall
+      ? [
+        { key: 'random', label: '🎲 随机自然出盘' },
+        { key: 'big_cascade', label: '💥 4连消升满×5/×10 (含镀金转S)' },
+        { key: 'free_spin', label: '🎁 镀金转S凑3夺宝进免费(10次)' },
+        { key: 'wild_choice', label: '🌈 单格WILD排他择高绑定' },
+        { key: 'retrigger', label: '🔄 免费内Retrigger追加(+10次)' },
+        { key: 'no_win', label: '🌫 必不中奖' },
+        { key: 'reset', label: '♻️ 重置离线数据', danger: true },
+      ]
+      : [
+        { key: 'random', label: '🎲 随机自然出盘' },
+        { key: 'big_cascade', label: '💥 必中多轮连消' },
+        { key: 'free_spin', label: '🎁 必触发免费局 (cruise)' },
+        { key: 'capped', label: '🔥 触发 2,500× 封顶停盘 (cruise)' },
+        { key: 'no_win', label: '🌫 必不中奖' },
+        { key: 'reset', label: '♻️ 重置离线数据', danger: true },
+      ];
+    bar.innerHTML = `<span class="scenario-title">🎬 离线演示剧本（点一下预设下一转结果，方便给非程序员演示规则）：</span>` +
+      scenarios.map((s) => `<button type="button" class="chip${s.danger ? ' chip-danger' : ''}${!s.danger && state.activeScenario === s.key ? ' active' : ''}" data-scenario="${s.key}">${escHtml(s.label)}</button>`).join('');
   }
 
   function renderSkuSelect(skus) {
@@ -1024,6 +1146,8 @@
         <div class="ps-kv-grid">
           ${kvTile('所属父单号', 'order_id', fs.order_id || '--', 'highlight')}
           ${kvTile('锁定档位', 'sku', fs.sku || '--')}
+          ${fs.initial_spins !== undefined ? kvTile('初始赠送次数', 'initial_spins', String(fs.initial_spins)) : ''}
+          ${fs.extra_spins !== undefined ? kvTile('免费内累计追加', 'extra_spins', `+${fs.extra_spins}`, fs.extra_spins > 0 ? 'highlight' : '') : ''}
           ${kvTile('总免费次数', 'total_spins', String(fs.total_spins ?? '--'))}
           ${kvTile('已完成次数', 'completed_spins', String(fs.completed_spins ?? '--'))}
           ${kvTile('剩余次数', 'remaining_spins', String(fs.remaining_spins ?? '--'), 'highlight')}
@@ -1062,27 +1186,32 @@
           ${kvTile('判奖方式', 'rules.evaluator', rules.evaluator || '--')}
           ${kvTile('起奖连续列数', 'rules.min_match', `${rules.min_match ?? 3} 列起奖`)}
           ${kvTile('理论最大路数', 'rules.max_ways', `${rules.max_ways ?? '--'} 路`, 'highlight')}
-          ${kvTile('连消倍数阶梯', 'rules.ladder', JSON.stringify(rules.ladder || [1]))}
+          ${kvTile('主游戏倍数阶梯', 'rules.ladder', JSON.stringify(rules.ladder || [1]))}
+          ${rules.free_ladder ? kvTile('免费局倍数阶梯', 'rules.free_ladder', JSON.stringify(rules.free_ladder), 'highlight') : ''}
+          ${rules.wild_win_policy ? kvTile('百搭选奖策略', 'rules.wild_win_policy', `${rules.wild_win_policy}（排他择高）`) : ''}
+          ${rules.gold_reels ? kvTile('镀金出没列', 'rules.gold_reels', `${JSON.stringify(rules.gold_reels)} → 转 ${rules.gold_transform_to || 'S'}`) : ''}
+          ${rules.free_spin_awards ? kvTile('夺宝赠次档位', 'rules.free_spin_awards', `${JSON.stringify(rules.free_spin_awards)} · Retrigger=${String(rules.allow_retrigger)}`) : ''}
           ${kvTile('单转封顶倍数', 'rules.max_win_multiplier', rules.max_win_multiplier ? `${rules.max_win_multiplier}× 总注` : '无封顶')}
           ${kvTile('赔付表缩放分母', 'rules.paytable_scale', rules.paytable_scale ? `${rules.paytable_scale}（万分位）` : '1（基础分 coins）')}
           ${kvTile('下注规格数量', 'sku.length', `共 ${skus.length} 档（开放 ${enabledCount} 档）`)}
           ${kvTile('默认推荐档位', 'sku[default]', defaultSku, 'ok')}
-          ${kvTile('初始盘面', 'initial_board', d.initial_board?.top_board ? 'top_board(6) + mid_board(4×6)' : 'mid_board(4×6)')}
+          ${kvTile('初始盘面', 'initial_board', d.initial_board?.top_board ? 'top_board(6) + mid_board(4×6)' : `mid_board(${layout.rows || 4}×${layout.cols || 6})`)}
         </div>
       </div>
 
       <div class="ps-section">
         <div class="ps-section-title">
           <span>3. 全量符号元数据清单（enter.data.symbols[] · 共 ${symbols.length} 个）</span>
-          <span class="muted small">服务端仅发 id + kind，中文名与图标由客户端本地映射</span>
+          <span class="muted small">镀金符号显式下发 base_id 与 gold:true，客户端无需做字符串切分</span>
         </div>
         <div class="ps-sym-wall">
           ${symbols.map((s) => {
-            const hasPay = ptKeys.has(s.id);
-            return `<div class="ps-sym-tile ${symClass(s.id)}">
-              <span class="ps-sym-icon">${escHtml(symIcon(s.id))}</span>
-              <span class="ps-sym-name">${escHtml(symLabel(s.id))}</span>
-              <span class="ps-sym-id">${escHtml(s.id)}</span>
+            const hasPay = ptKeys.has(s.id) || (s.base_id && ptKeys.has(s.base_id));
+            return `<div class="ps-sym-tile ${symClass(s.id, d.game_code)}" style="position:relative;">
+              ${s.gold ? '<span class="gf-gold-tag">✨镀金</span>' : ''}
+              <span class="ps-sym-icon">${escHtml(symIcon(s.id, d.game_code))}</span>
+              <span class="ps-sym-name">${escHtml(symLabel(s.id, d.game_code))}</span>
+              <span class="ps-sym-id">${escHtml(s.id)}${s.base_id ? ` → base:${escHtml(s.base_id)}` : ''}</span>
               <span class="ps-sym-kind">${escHtml(s.kind)} · ${escHtml(kindMap[s.kind] || s.kind)}${hasPay ? '' : '（无赔付表）'}</span>
             </div>`;
           }).join('')}
@@ -1120,6 +1249,8 @@
           ${kvTile('运行状态', 'active', String(fs.active), fs.active ? 'highlight' : 'ok')}
           ${kvTile('所属父单号', 'order_id', fs.order_id || '--')}
           ${kvTile('锁定档位', 'sku', fs.sku || '--')}
+          ${fs.initial_spins !== undefined ? kvTile('初始赠送次数', 'initial_spins', String(fs.initial_spins)) : ''}
+          ${fs.extra_spins !== undefined ? kvTile('累计追加次数', 'extra_spins', `+${fs.extra_spins}`, fs.extra_spins > 0 ? 'highlight' : '') : ''}
           ${kvTile('免费总次数', 'total_spins', String(fs.total_spins))}
           ${kvTile('已完成次数', 'completed_spins', String(fs.completed_spins))}
           ${kvTile('剩余次数', 'remaining_spins', String(fs.remaining_spins), 'highlight')}
@@ -1181,14 +1312,25 @@
                 <strong>第 ${idx + 1} 轮 · <code>index=${c.index}</code> · <code>multiplier=×${c.multiplier}</code> · <span class="win-text">win=${escHtml(c.win)}</span></strong>
                 <div class="btn-group">
                   <button type="button" class="btn btn-ghost btn-sm" data-ps-jump-frame="${idx + 1}">🎯 定位到第 ${idx + 1} 轮盘面</button>
-                  <button type="button" class="btn btn-sm cr-motion-btn" data-ps-motion-idx="${idx}">🎬 4拍动图</button>
+                  <button type="button" class="btn btn-sm cr-motion-btn" data-ps-motion-idx="${idx}">🎬 ${isGemfallGame(d.game_code) ? '5拍动图' : '4拍动图'}</button>
                   <button type="button" class="btn btn-warn btn-sm" data-ps-ways-idx="${idx}">🔍 逐路拆解</button>
                 </div>
               </div>
               <div class="ps-trace-box" style="margin-bottom:6px;">
                 <b>中奖明细 wins[${(c.wins || []).length}]：</b>
-                ${(c.wins || []).map((w) => `<div>• <b>${escHtml(symIcon(w.symbol))} ${escHtml(symLabel(w.symbol))} (${escHtml(w.symbol)})</b>：count=${w.count}连 · ways=${w.ways}路 · col_counts=[${(w.col_counts || []).join(',')}] · odds=${w.odds} · pay_coins=${w.pay_coins} · <b>pay=${escHtml(w.pay)}</b> · cells=[${(w.cells || []).map(fmtCell).join(' ')}]${(w.top_cells || []).length ? ` · top_cells=[${w.top_cells.join(',')}]` : ''}</div>`).join('')}
+                ${(c.wins || []).map((w) => `<div>• <b>${escHtml(symIcon(w.symbol, d.game_code))} ${escHtml(symLabel(w.symbol, d.game_code))} (${escHtml(w.symbol)})</b>：count=${w.count}连 · ways=${w.ways}路 · col_counts=[${(w.col_counts || []).join(',')}] · odds=${w.odds} · pay_coins=${w.pay_coins} · <b>pay=${escHtml(w.pay)}</b> · cells=[${(w.cells || []).map(fmtCell).join(' ')}]${(w.top_cells || []).length ? ` · top_cells=[${w.top_cells.join(',')}]` : ''}</div>`).join('')}
               </div>
+              ${((c.wild_assignments || []).length || (c.transforms || []).length) ? `
+                <div class="ps-trace-grid" style="margin-bottom:6px;">
+                  <div class="ps-trace-box">
+                    <b>百搭排他绑定 wild_assignments (${(c.wild_assignments || []).length})：</b><br/>
+                    ${(c.wild_assignments || []).map((wa) => `${fmtCell(wa.cell)} W → ${symLabel(wa.as, d.game_code)}[${wa.as}]`).join(' ; ') || '[]'}
+                  </div>
+                  <div class="ps-trace-box">
+                    <b>镀金原地转夺宝 transforms (${(c.transforms || []).length})（不进 removed）：</b><br/>
+                    ${(c.transforms || []).map((tf) => `${fmtCell(tf.cell)} ${tf.from} → ${tf.to}`).join(' ; ') || '[]'}
+                  </div>
+                </div>` : ''}
               <div class="ps-trace-grid">
                 <div class="ps-trace-box">
                   <b>消除 removed (${(c.removed || []).length}) / top_removed (${(c.top_removed || []).length})：</b><br/>
@@ -1262,13 +1404,41 @@
     syncLobbyAccountStrip();
   }
 
+  function syncSpinButtonLabel() {
+    const btn = $('btn-spin');
+    if (!btn) return;
+    const fs = state.freeSpin;
+    if (state.autoSpinActive) {
+      if (fs && fs.active) {
+        btn.textContent = `🔁 自动旋转 (${state.autoSpinRemaining} 次 · 免剩 ${fs.remaining_spins})`;
+      } else {
+        btn.textContent = `🔁 自动旋转 (剩余 ${state.autoSpinRemaining} 次)`;
+      }
+      return;
+    }
+    if (fs && fs.active) {
+      btn.textContent = `🎁 免费旋转 (剩余 ${fs.remaining_spins} 次)`;
+    } else {
+      btn.textContent = '▶ 旋转 Spin';
+    }
+  }
+
   function renderFreeSpinBanner() {
     const fs = state.freeSpin;
     const banner = $('freespin-banner');
     const skuSel = $('sel-sku');
+    const rtPill = $('fs-retrigger-pill');
     if (fs && fs.active) {
       banner.classList.remove('hidden');
       $('fs-progress-text').textContent = `已完成 ${fs.completed_spins}/${fs.total_spins} 次 · 剩余 ${fs.remaining_spins} 次`;
+      if (rtPill) {
+        if (fs.initial_spins !== undefined) {
+          rtPill.classList.remove('hidden');
+          rtPill.textContent = `初始 ${fs.initial_spins} 次 + 追加 ${fs.extra_spins || 0} 次 = 共 ${fs.total_spins} 次`;
+        } else {
+          rtPill.classList.add('hidden');
+        }
+      }
       $('fs-base-win').textContent = fs.base_win;
       $('fs-free-win').textContent = fs.free_win;
       $('fs-total-win').textContent = fs.total_win;
@@ -1276,17 +1446,144 @@
       $('fs-order-id').textContent = fs.order_id;
       skuSel.value = fs.sku;
       skuSel.disabled = true;
-      $('btn-spin').textContent = `🎁 免费旋转 (剩余 ${fs.remaining_spins} 次)`;
     } else {
       banner.classList.add('hidden');
+      if (rtPill) rtPill.classList.add('hidden');
       skuSel.disabled = false;
-      $('btn-spin').textContent = '▶ 旋转 Spin';
     }
+    syncSpinButtonLabel();
+  }
+
+  function renderGemfallLadderBar(frame) {
+    const bar = $('gemfall-ladder-bar');
+    if (!bar) return;
+    if (!isGemfallGame()) {
+      bar.classList.add('hidden');
+      return;
+    }
+    const rules = state.enterData?.rules || {};
+    const isFreeMode = Boolean(state.lastSpinData ? state.lastSpinData.mode === 'free' : state.freeSpin?.active);
+    const ladder = (isFreeMode ? rules.free_ladder : rules.ladder) || (isFreeMode ? [2, 4, 6, 10] : [1, 2, 3, 5]);
+    const activeCascadeIdx = frame?.cascade && typeof frame.cascade.index === 'number' ? frame.cascade.index : -1;
+    const activeStepIdx = activeCascadeIdx >= 0 ? Math.min(activeCascadeIdx, ladder.length - 1) : -1;
+
+    bar.className = `gf-ladder-bar${isFreeMode ? ' is-free' : ''}`;
+    bar.innerHTML = `
+      <span class="gf-ladder-label">
+        ${isFreeMode ? '🎁 免费旋转翻倍阶梯' : '💎 主游戏连消倍率阶梯'}
+        <span class="muted small">（连续消除逐轮晋升，第 4+ 轮锁定最高档，停盘后下一转重置）</span>
+      </span>
+      <div class="gf-ladder-steps">
+        ${ladder.map((m, idx) => {
+          const cls = idx === activeStepIdx ? ' active' : (activeStepIdx > idx ? ' passed' : '');
+          const roundHint = idx === ladder.length - 1 ? `第${idx + 1}+轮` : `第${idx + 1}轮`;
+          return `<span class="gf-ladder-step${cls}">${roundHint} · ×${m}</span>`;
+        }).join('')}
+      </div>`;
+  }
+
+  function renderWinTierBanner(spinData, betMinor) {
+    const el = $('win-tier-banner');
+    if (!el) return;
+    if (!spinData || !betMinor || betMinor <= 0) {
+      el.classList.add('hidden');
+      return;
+    }
+    const winMinor = parseMinor(spinData.win);
+    // 严格按整数分 >= 压线判定（3.00× / 5.00× / 10.00× 精确命中，差 1 分不误触，对齐 B27/B28）
+    let tierCls = '';
+    let tierTitle = '';
+    if (winMinor >= betMinor * 10) {
+      tierCls = 'tier-super';
+      tierTitle = '🏆 SUPER MEGA WIN · 超巨奖（≥ 10.00× 总注）';
+    } else if (winMinor >= betMinor * 5) {
+      tierCls = 'tier-mega';
+      tierTitle = '💎 MEGA WIN · 巨奖（≥ 5.00× 总注）';
+    } else if (winMinor >= betMinor * 3) {
+      tierCls = 'tier-big';
+      tierTitle = '🎉 BIG WIN · 大奖（≥ 3.00× 总注）';
+    } else {
+      el.classList.add('hidden');
+      return;
+    }
+    const multText = (winMinor / betMinor).toFixed(2);
+    el.className = `gf-win-tier ${tierCls}`;
+    el.innerHTML = `
+      <span>${tierTitle}</span>
+      <span>单转实赢 <code>+${escHtml(spinData.win)} ${escHtml(spinData.currency || 'SC')}</code>（实测倍数 <code>${multText}×</code>）</span>`;
+  }
+
+  function hideCellPreview() {
+    $('cell-preview-card')?.classList.add('hidden');
+  }
+
+  function showCellPreview(sym, coordLabel) {
+    const card = $('cell-preview-card');
+    if (!card || !sym || sym === '#') return;
+    const gc = state.currentGame;
+    const meta = resolveSymbolMeta(sym, gc) || { icon: '❓', name: sym, gold: false, baseId: sym };
+    const rules = state.enterData?.rules || {};
+    const pt = rules.paytable || {};
+    const scale = Number(rules.paytable_scale || 1);
+    const skuObj = getSelectedSkuObj() || (state.enterData?.sku || [])[0];
+    const betMinor = skuObj ? parseMinor(skuObj.total) : 100;
+    const unitMinor = skuObj ? parseMinor(skuObj.spec?.bet_size || '1.00') * Number(skuObj.spec?.bet_level || 1) : 100;
+    const cur = state.account?.currency || 'SC';
+
+    const lookupSym = meta.baseId && pt[meta.baseId] ? meta.baseId : sym;
+    const ptRow = pt[lookupSym] || null;
+    const cols = Number(state.enterData?.layout?.cols || 6);
+    const tiers = cols === 5 ? ['3', '4', '5'] : ['3', '4', '5', '6'];
+
+    let ruleNote = '';
+    if (sym === 'W') {
+      ruleNote = isGemfallGame(gc)
+        ? '🌈 彩虹百搭 (WILD)：可替代除夺宝 S 外的任意普通/镀金宝石；单格排他择高绑定（同一轮只归属总赔付最高的 1 种宝石，同分取小 ID A<B<...<H）；纯 W 连续 3~5 列独立按最高赔率绯红宝石 A 计奖。'
+        : '⚓ 百搭 (WILD)：可替代普通赔付符号参与左起连续列判定（纯 W 连线不独立计奖）。';
+    } else if (sym === 'S' || sym === 'demo_Scatter') {
+      ruleNote = isGemfallGame(gc)
+        ? '🌟 星耀夺宝 (SCATTER)：永不消除留场；本转连消停盘后集齐 3 / 4 / 5 / 6+ 颗即触发（或免费内 Retrigger 追加）10 / 12 / 14 / 16 次免费旋转！'
+        : '🌟 夺宝 (SCATTER)：不参与连线消除，主游戏终盘集齐 ≥4 颗触发 8/10/12 次免费旋转。';
+    } else if (meta.gold) {
+      ruleNote = `✨ 镀金宝石（仅出现在第 2/3/4 列）：与普通「${symLabel(meta.baseId, gc)}」共享同一套赔付表并合并算路；一旦参与中奖「不会消除」，而是原地褪去金框变成 🌟 夺宝 (S) 并随重力下落！`;
+    } else {
+      ruleNote = `普通赔付符号：从第 1 列起相邻列连续命中 3~${cols} 列即按路中奖（当前总注 ${skuObj?.total || '--'} ${cur}）。`;
+    }
+
+    const tiersHtml = ptRow
+      ? `<div class="gf-cp-tiers">${tiers.map((t) => {
+          const raw = ptRow[t];
+          if (raw === undefined) return '';
+          if (scale > 1) {
+            const mult = (raw / scale).toFixed(4).replace(/\.?0+$/, '');
+            const amt = formatMinor(Math.floor((betMinor * raw) / scale));
+            return `<span class="gf-cp-tier">${t}连：<b>+${amt} ${escHtml(cur)}</b> <span class="muted">(${mult}× · 万分位${raw})</span></span>`;
+          }
+          const amt = formatMinor(raw * unitMinor);
+          return `<span class="gf-cp-tier">${t}连：<b>+${amt} ${escHtml(cur)}</b> <span class="muted">(${raw}分)</span></span>`;
+        }).join('')}</div>`
+      : '';
+
+    card.classList.remove('hidden');
+    card.innerHTML = `
+      <div class="gf-cp-head">
+        <div>
+          <span class="pill ${symClass(sym, gc)}">${escHtml(meta.icon)} ${escHtml(meta.name)}</span>
+          <code style="margin-left:6px;">${escHtml(sym)}</code>
+          <span class="muted small" style="margin-left:6px;">盘面位置 ${escHtml(coordLabel)}</span>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-cell-preview>收起 ✕</button>
+      </div>
+      ${tiersHtml}
+      <div class="small" style="color:#cbd5e1;line-height:1.5;">${escHtml(ruleNote)}</div>`;
+    card.querySelector('[data-close-cell-preview]')?.addEventListener('click', hideCellPreview);
   }
 
   function renderCurrentFrame() {
     const frame = state.frames[state.frameIndex];
     if (!frame) return;
+    const gc = state.currentGame;
+    renderGemfallLadderBar(frame);
 
     const topWrap = $('top-board-wrap');
     const topGrid = $('top-board-grid');
@@ -1301,11 +1598,11 @@
         const badge = isWin
           ? `<span class="cell-badge ${frame.isCapped ? 'badge-capped' : 'badge-win'}">${frame.isCapped ? '封顶' : '中奖'}</span>`
           : (isPlaced ? '<span class="cell-badge badge-placed">新</span>' : '');
-        return `<div class="cell ${symClass(sym)} ${isWin ? 'cell-win' : ''} ${isPlaced ? 'cell-top-placed' : ''}">
+        return `<div class="cell ${symClass(sym, gc)} ${isWin ? 'cell-win' : ''} ${isPlaced ? 'cell-top-placed' : ''}" data-cell-sym="${escHtml(sym)}" data-cell-coord="顶轴第${col + 1}列 (T${col})">
           <span class="cell-coord">T${col}</span>
           ${badge}
-          ${renderSymbolVisual(sym)}
-          <span class="cell-name">${escHtml(symLabel(sym))}</span>
+          ${renderSymbolVisual(sym, gc)}
+          <span class="cell-name">${escHtml(symLabel(sym, gc))}</span>
           <span class="cell-id">${escHtml(sym)}</span>
         </div>`;
       }).join('');
@@ -1314,21 +1611,40 @@
     }
 
     const midGrid = $('mid-board-grid');
+    const cols = frame.mid[0]?.length || state.enterData?.layout?.cols || 6;
+    midGrid.classList.toggle('grid-5', cols === 5);
+    midGrid.classList.toggle('grid-6', cols !== 5);
+    const midLabel = $('mid-board-label');
+    if (midLabel) {
+      midLabel.innerHTML = cols === 5
+        ? '宝石主盘面 <code>mid_board[0..3][0..4]</code>（4 行 × 5 列 · 点击任意格子看动态赔率 · 第 2/3/4 列镀金中奖原地转 🌟S 后下落 ↓）'
+        : '中间主盘面 <code>mid_board[row][col]</code>（4 行 × 6 列 · 点击任意格子看动态赔率 · 消除后往下掉 ↓，顶部补新符号）';
+    }
+
     const cellsHtml = [];
     for (let r = 0; r < frame.mid.length; r++) {
       for (let c = 0; c < frame.mid[r].length; c++) {
         const sym = frame.mid[r][c];
+        const meta = resolveSymbolMeta(sym, gc);
         const key = `${r},${c}`;
         const isWin = frame.winCells.has(key);
         const isPlaced = frame.placedCells.has(key);
+        const tf = frame.transformedMap?.get(key);
+        const wildAs = frame.wildAssignMap?.get(key);
         const badge = isWin
-          ? `<span class="cell-badge ${frame.isCapped ? 'badge-capped' : 'badge-win'}">${frame.isCapped ? '封顶' : '中奖'}</span>`
+          ? `<span class="cell-badge ${frame.isCapped ? 'badge-capped' : 'badge-win'}">${frame.isCapped ? '封顶' : (tf ? '转夺宝' : '中奖')}</span>`
           : (isPlaced ? '<span class="cell-badge badge-placed">新</span>' : '');
-        cellsHtml.push(`<div class="cell ${symClass(sym)} ${isWin ? 'cell-win' : ''} ${isPlaced ? 'cell-placed' : ''}">
+        const subTag = wildAs
+          ? `<span class="cell-subtag tag-wild-as">W→${escHtml(wildAs)}</span>`
+          : (tf ? `<span class="cell-subtag tag-tf-s">→${escHtml(tf.to)}</span>` : '');
+        const goldTag = meta?.gold ? '<span class="gf-gold-tag">✨镀金</span>' : '';
+        cellsHtml.push(`<div class="cell ${symClass(sym, gc)} ${isWin ? 'cell-win' : ''} ${isPlaced ? 'cell-placed' : ''}" data-cell-sym="${escHtml(sym)}" data-cell-coord="第${r + 1}行第${c + 1}列 (${r},${c})">
           <span class="cell-coord">${r},${c}</span>
           ${badge}
-          ${renderSymbolVisual(sym)}
-          <span class="cell-name">${escHtml(symLabel(sym))}</span>
+          ${subTag}
+          ${goldTag}
+          ${renderSymbolVisual(sym, gc)}
+          <span class="cell-name">${escHtml(symLabel(sym, gc))}</span>
           <span class="cell-id">${escHtml(sym)}</span>
         </div>`);
       }
@@ -1343,7 +1659,10 @@
     $('btn-step-final').disabled = !hasMulti || state.frameIndex >= state.frames.length - 1;
     $('btn-step-play').disabled = !hasMulti;
     const hasCascadeWin = Boolean(state.lastSpinData?.spin?.cascades?.length);
-    if ($('btn-open-motion')) $('btn-open-motion').disabled = !hasCascadeWin;
+    if ($('btn-open-motion')) {
+      $('btn-open-motion').disabled = !hasCascadeWin;
+      $('btn-open-motion').textContent = isGemfallGame(gc) ? '🎬 5拍过程动图' : '🎬 4拍过程动图';
+    }
     if ($('btn-open-ways')) $('btn-open-ways').disabled = !hasCascadeWin;
   }
 
@@ -1357,6 +1676,7 @@
     const cascades = d.spin?.cascades || [];
     const isFree = d.mode === 'free';
     const isCruise = d.game_code.includes('cruise');
+    const isGemfall = isGemfallGame(d.game_code);
     const skuObj = (state.enterData?.sku || []).find((s) => s.sku === d.sku);
     const betTotal = skuObj ? skuObj.total : betDisplay;
     const betMinor = parseMinor(betTotal);
@@ -1367,7 +1687,10 @@
     // 1. 一句话总结
     let headline;
     if (d.free_spin && !d.free_spin.active) {
-      headline = `🏁 <strong>免费旋转全部完成！</strong>本转赢 <strong>${d.win} ${cur}</strong>，系统已把整局累计的 <strong>${d.free_spin.total_win} ${cur}</strong>（主转 ${d.free_spin.base_win} + 免费转 ${d.free_spin.free_win}）一次性派入钱包！余额变为 <strong>${d.balance} ${cur}</strong>。`;
+      const extraHint = d.free_spin.extra_spins ? `（初始 ${d.free_spin.initial_spins} 次 + Retrigger 追加 ${d.free_spin.extra_spins} 次 = 共 ${d.free_spin.total_spins} 次）` : '';
+      headline = `🏁 <strong>免费旋转全部完成！</strong>${extraHint}本转赢 <strong>${d.win} ${cur}</strong>，系统已把整局累计的 <strong>${d.free_spin.total_win} ${cur}</strong>（主转 ${d.free_spin.base_win} + 免费转 ${d.free_spin.free_win}）一次性派入钱包！余额变为 <strong>${d.balance} ${cur}</strong>。`;
+    } else if (isFree && d.free_spins_awarded) {
+      headline = `🔄 <strong>免费内触发 Retrigger 无限追加！</strong>终盘集齐 <strong>${d.scatters} 颗夺宝 (S)</strong>，额外追加 <strong>+${d.free_spins_awarded} 次免费转</strong>（总免费次数升至 <strong>${d.free_spin?.total_spins}</strong> 次，当前剩余 <strong>${d.free_spin?.remaining_spins}</strong> 次）！本转赢 <strong>${d.win} ${cur}</strong>，累计待派 <strong>${d.free_spin?.total_win} ${cur}</strong>。`;
     } else if (d.free_spins_awarded) {
       headline = `🎉 <strong>触发免费局！</strong>本转投入 <strong>${betTotal} ${cur}</strong>，终盘出现 <strong>${d.scatters} 个夺宝 (Scatter)</strong>，送 <strong>${d.free_spins_awarded} 次免费转</strong>！主转赢的 <strong>${d.win} ${cur}</strong> 暂存在免费局总奖池，全部打完后一起发进钱包。`;
     } else if (isFree) {
@@ -1382,32 +1705,44 @@
 
     // 2. 封顶提示
     if (d.capped) {
-      blocks.push(`<div class="explain-box warn"><strong>🔥 触发单转 2,500× 封顶停盘规则！</strong>本转累计赢额触及单转上限，服务端已将最后一轮奖金裁切到封顶额度并保留当前盘面，不再继续消除与补落。</div>`);
+      blocks.push(`<div class="explain-box warn"><strong>🔥 触发单转封顶停盘规则！</strong>本转累计赢额触及单转上限，服务端已将最后一轮奖金裁切到封顶额度并保留当前盘面，不再继续消除与补落。</div>`);
     }
 
     // 3. 小学算术拆解每一轮消除
     if (cascades.length > 0) {
       const items = cascades.map((c, idx) => {
+        const cmult = Number(c.multiplier || 1);
         const winLines = (c.wins || []).map((w) => {
           const ccText = (w.col_counts || []).join(' × ');
+          const sLabel = symLabel(w.symbol, d.game_code);
+          if (isGemfall) {
+            const oddMult = (w.odds / 10000).toFixed(4).replace(/\.?0+$/, '');
+            return `「<strong>${escHtml(sLabel)}</strong>」连 <strong>${w.count} 列</strong>，路数 <code>${ccText} = ${w.ways} 路</code> → <code>floor(总注 ${betTotal} × 赔率 ${w.odds}(${oddMult}×) × ${w.ways}路 × 连消×${cmult} ÷ 10000)</code> = <strong>+${w.pay} ${cur}</strong>`;
+          }
           if (isCruise) {
             const mult = (w.odds / 10000).toFixed(4).replace(/\.?0+$/, '');
-            return `「<strong>${escHtml(symLabel(w.symbol))}</strong>」从第 1 列起连了 <strong>${w.count} 列</strong>，各列个数 <code>${ccText} = ${w.ways} 路</code>，单路赔率 <code>${mult}×</code>（万分位 ${w.odds}）→ 向下取整赢 <strong>${w.pay} ${cur}</strong>`;
+            return `「<strong>${escHtml(sLabel)}</strong>」从第 1 列起连了 <strong>${w.count} 列</strong>，各列个数 <code>${ccText} = ${w.ways} 路</code>，单路赔率 <code>${mult}×</code>（万分位 ${w.odds}）→ 向下取整赢 <strong>${w.pay} ${cur}</strong>`;
           }
           const unit = skuObj ? `${skuObj.spec.bet_size} × ${skuObj.spec.bet_level}` : '单注因子';
-          return `「<strong>${escHtml(symLabel(w.symbol))}</strong>」从第 1 列起连了 <strong>${w.count} 列</strong>，各列个数 <code>${ccText} = ${w.ways} 路</code>，赔率 <code>${w.odds}</code> × ${w.ways} 路 = <code>${w.pay_coins} 分</code> × (${unit}) → 赢 <strong>${w.pay} ${cur}</strong>`;
+          return `「<strong>${escHtml(sLabel)}</strong>」从第 1 列起连了 <strong>${w.count} 列</strong>，各列个数 <code>${ccText} = ${w.ways} 路</code>，赔率 <code>${w.odds}</code> × ${w.ways} 路 = <code>${w.pay_coins} 分</code> × (${unit}) → 赢 <strong>${w.pay} ${cur}</strong>`;
         }).join('<br/>');
-        const actionDesc = (c.removed || []).length || (c.top_removed || []).length
-          ? `消除主盘 ${(c.removed || []).length} 格${(c.top_removed || []).length ? ` + 顶轴 ${(c.top_removed || []).length} 格` : ''}，下落 ${(c.moves || []).length} 格并补入 ${(c.placed || []).length} 个新符号`
+        const tfList = c.transforms || [];
+        const waList = c.wild_assignments || [];
+        const extraActions = [
+          waList.length ? `🌈 WILD 排他绑定 [${waList.map((wa) => `(${wa.cell.row},${wa.cell.col})→${symLabel(wa.as, d.game_code)}`).join(', ')}]` : '',
+          tfList.length ? `✨ 镀金原地转夺宝 ${tfList.length} 格 [${tfList.map((t) => `(${t.cell.row},${t.cell.col}):${t.from}→${t.to}`).join(', ')}]` : '',
+        ].filter(Boolean).join('；');
+        const actionDesc = ((c.removed || []).length || (c.top_removed || []).length || tfList.length)
+          ? `消除主盘 ${(c.removed || []).length} 格${(c.top_removed || []).length ? ` + 顶轴 ${(c.top_removed || []).length} 格` : ''}${extraActions ? `（${extraActions}）` : ''}，下落 ${(c.moves || []).length} 格并顶补 ${(c.placed || []).length} 个新符号`
           : '封顶停盘（保留盘面不消除）';
-        return `<li><strong>第 ${idx + 1} 轮消除（小计 ${c.win} ${cur}）</strong>：${actionDesc}<br/>${winLines}</li>`;
+        return `<li><strong>第 ${idx + 1} 轮消除（连消 ×${cmult} · 小计 ${c.win} ${cur}）</strong>：${actionDesc}<br/>${winLines}</li>`;
       }).join('');
       blocks.push(`
         <div class="explain-box">
           <div class="card-title-row" style="margin-bottom:6px;">
             <strong>🧮 逐轮算账明细（点击盘面下方「上一轮 / 下一轮」可对应查看高亮格子）：</strong>
             <div class="btn-group">
-              <button type="button" class="btn btn-sm cr-motion-btn" data-inline-action="motion">🎬 观看 4 拍消除动图</button>
+              <button type="button" class="btn btn-sm cr-motion-btn" data-inline-action="motion">🎬 观看 ${isGemfall ? '5 拍真实过程动图' : '4 拍消除动图'}</button>
               <button type="button" class="btn btn-warn btn-sm" data-inline-action="ways">🔍 逐路路径高亮拆解</button>
             </div>
           </div>
@@ -1476,6 +1811,7 @@
     tbody.innerHTML = items.map((o) => {
       const net = parseMinor(o.win) - parseMinor(o.bet_amount);
       const t = o.created_at ? new Date(o.created_at).toLocaleString() : '-';
+      const isGf = isGemfallGame(o.game_code || o.game_name);
       return `<tr>
         <td><code>${escHtml(o.order_id)}</code></td>
         <td>${escHtml(o.game_name)} (#${o.game_id})</td>
@@ -1486,7 +1822,7 @@
         <td>
           <div class="btn-group">
             <button class="btn btn-secondary btn-sm btn-view-detail" data-oid="${escHtml(o.order_id)}">🔍 详细回放</button>
-            <button class="btn btn-ghost btn-sm btn-view-motion" data-oid="${escHtml(o.order_id)}" title="直接观看本单 4 拍消除/下落/补位真实动图">🎬 4拍动图</button>
+            <button class="btn btn-ghost btn-sm btn-view-motion" data-oid="${escHtml(o.order_id)}" title="直接观看本单消除/转换/下落/补位真实动图">🎬 ${isGf ? '5拍动图' : '4拍动图'}</button>
           </div>
         </td>
       </tr>`;
@@ -1522,7 +1858,9 @@
     if (state.paytablesByGame[gameNameOrCode]) return state.paytablesByGame[gameNameOrCode];
     const code = gameNameOrCode.includes('voyage')
       ? 'casual-cascade-voyage'
-      : (gameNameOrCode.includes('cruise') ? 'casual-cascade-cruise' : gameNameOrCode);
+      : (gameNameOrCode.includes('cruise')
+        ? 'casual-cascade-cruise'
+        : (gameNameOrCode.includes('gemfall') ? 'casual-cascade-gemfall' : gameNameOrCode));
     if (state.paytablesByGame[code]) return state.paytablesByGame[code];
     const res = await apiCall('GET', `/api/game/${code}/enter`, { label: `补拉赔付表 ${code}` });
     if (res.status === 200 && res.resBody?.data?.rules?.paytable) {
@@ -1571,30 +1909,42 @@
     const betMinor = skuObj ? parseMinor(skuObj.total) : 100;
     const unitMinor = skuObj ? parseMinor(skuObj.spec.bet_size) * Number(skuObj.spec.bet_level) : 100;
 
+    const cols = Number(d.layout?.cols || 6);
+    const tiers = cols === 5 ? ['3', '4', '5'] : ['3', '4', '5', '6'];
+    const isGf = isGemfallGame(d.game_code);
+
     const rows = Object.entries(pt).map(([sym, map]) => {
-      const cells = ['3', '4', '5', '6'].map((cnt) => {
+      const cells = tiers.map((cnt) => {
         const raw = map[cnt];
         if (raw === undefined) return '<td>-</td>';
         if (scale === 10000) {
           const mult = (raw / 10000).toFixed(4).replace(/\.?0+$/, '');
           const amt = formatMinor(Math.floor((betMinor * raw) / 10000));
-          return `<td><strong>${amt}</strong> <span class="muted small">(${mult}×)</span></td>`;
+          return `<td><strong>${amt}</strong> <span class="muted small">(${mult}× · ${raw})</span></td>`;
         }
         const amt = formatMinor(raw * unitMinor);
         return `<td><strong>${amt}</strong> <span class="muted small">(${raw}分)</span></td>`;
       }).join('');
-      return `<tr><td><span class="pill ${symClass(sym)}">${escHtml(symIcon(sym))} ${escHtml(symLabel(sym))}</span> <code>${escHtml(sym)}</code></td>${cells}</tr>`;
+      return `<tr><td><span class="pill ${symClass(sym, d.game_code)}">${escHtml(symIcon(sym, d.game_code))} ${escHtml(symLabel(sym, d.game_code))}</span> <code>${escHtml(sym)}</code></td>${cells}</tr>`;
     }).join('');
+
+    const ruleExtra = isGf
+      ? `• <strong>镀金转夺宝</strong>：第 2/3/4 列镀金宝石参与中奖后不消除，原地转为 🌟 夺宝 (S) 并随重力下落。<br/>
+         • <strong>单格 WILD 排他择高</strong>：同一颗 🌈W 同一轮只绑定总赔付最高的 1 种宝石（同分取小 ID A&lt;B&lt;...&lt;H）；纯 W 连线按红宝 A 独立计奖。<br/>
+         • <strong>双阶梯 & 无限追加免费局</strong>：主游戏阶梯 <code>${JSON.stringify(rules.ladder)}</code>，免费模式阶梯 <code>${JSON.stringify(rules.free_ladder)}</code>；终盘 3/4/5/6+ 颗 🌟S 送 10/12/14/16 次免费转，免费内可无上限 Retrigger 追加！`
+      : (rules.max_win_multiplier
+        ? `• 单转封顶上限：<strong>${rules.max_win_multiplier}× 总注</strong>（触顶立即停盘不消除）；终盘 ≥4 个夺宝(Scatter) 触发 8/10/12 次免费转。`
+        : '• 顶部横轴 4 格参与第 2~5 列算路，百搭 (W) 可替代任意普通图标，自身纯连线不计奖。');
 
     const html = `
       <div class="explain-box">
         <strong>游戏规则大白话：</strong><br/>
         • 从最左第 1 列开始，向右连续至少 <strong>${rules.min_match || 3} 列</strong>出现相同图标即中奖，最高 <strong>${rules.max_ways}</strong> 路。<br/>
-        • 当前选中档位总注：<strong>${escHtml(skuObj?.total || '--')}</strong>（下表已自动按当前档位折算单路奖金）。<br/>
-        ${rules.max_win_multiplier ? `• 单转封顶上限：<strong>${rules.max_win_multiplier}× 总注</strong>（触顶立即停盘不消除）；终盘 ≥4 个夺宝(Scatter) 触发 8/10/12 次免费转。` : '• 顶部横轴 4 格参与第 2~5 列算路，百搭 (W) 可替代任意普通图标，自身纯连线不计奖。'}
+        • 当前选中档位总注：<strong>${escHtml(skuObj?.total || '--')}</strong>（下表已自动按当前档位 ×1 倍率折算单路奖金）。<br/>
+        ${ruleExtra}
       </div>
       <table class="data-table">
-        <thead><tr><th>符号</th><th>3 连</th><th>4 连</th><th>5 连</th><th>6 连</th></tr></thead>
+        <thead><tr><th>符号</th>${tiers.map((t) => `<th>${t} 连</th>`).join('')}</tr></thead>
         <tbody>${rows}</tbody>
       </table>
     `;
@@ -1764,18 +2114,49 @@
 
   function stopAutoSpin() {
     state.autoSpinRemaining = 0;
+    state.autoSpinActive = false;
     $('btn-auto-spin').classList.remove('hidden');
     $('btn-stop-auto').classList.add('hidden');
+    syncSpinButtonLabel();
   }
 
   async function runAutoSpin(count) {
+    const rawWin = ($('inp-auto-stop-win')?.value || '').trim();
+    const rawBal = ($('inp-auto-stop-bal')?.value || '').trim();
+    const stopWinMinor = rawWin !== '' ? parseMinor(rawWin) : null;
+    const stopBalMinor = rawBal !== '' ? parseMinor(rawBal) : null;
+
+    state.autoSpinActive = true;
     state.autoSpinRemaining = count;
     $('btn-auto-spin').classList.add('hidden');
     $('btn-stop-auto').classList.remove('hidden');
-    while (state.autoSpinRemaining > 0) {
-      state.autoSpinRemaining -= 1;
+    syncSpinButtonLabel();
+
+    while (state.autoSpinActive && state.autoSpinRemaining > 0) {
+      // 免费局期间不消耗付费自动转次数，等免费局自然打完；普通主转每转扣 1 次自动转额度
+      const consumingPaidSpin = !(state.freeSpin && state.freeSpin.active);
+      if (consumingPaidSpin) {
+        state.autoSpinRemaining -= 1;
+      }
+      syncSpinButtonLabel();
+
       const res = await doSpin();
       if (!res || res.status !== 200 || res.resBody?.code !== 'ok') break;
+      const d = res.resBody.data;
+      syncSpinButtonLabel();
+
+      // 策划 4.2 -> 7 止盈 (>=) / 止损 (<=) 压线精确检查（仅在非进行中免费局检查余额止损，单次赢分随时可触发止盈）
+      if (stopWinMinor !== null && parseMinor(d.win) >= stopWinMinor) {
+        showToast(`🎯 已达单次赢分止盈阈值（赢 ${d.win} >= ${formatMinor(stopWinMinor)}），自动停止连转`);
+        break;
+      }
+      if (stopBalMinor !== null && !(d.free_spin && d.free_spin.active) && parseMinor(d.balance) <= stopBalMinor) {
+        showToast(`🛡 已达余额止损阈值（余额 ${d.balance} <= ${formatMinor(stopBalMinor)}），自动停止连转`);
+        break;
+      }
+      if (!state.autoSpinActive || (state.autoSpinRemaining <= 0 && !(state.freeSpin && state.free_spin?.active) && !state.freeSpin?.active)) {
+        break;
+      }
       const waitMs = Math.max(220, Math.round(playbackStepMs() * 0.6));
       await new Promise((r) => setTimeout(r, waitMs));
     }
@@ -1855,6 +2236,9 @@
     if (!gameCode && pathMatch) gameCode = decodeURIComponent(pathMatch[1]);
     if (!gameCode && window.location.pathname.startsWith('/royale')) gameCode = 'casual-cascade-voyage';
     if (!gameCode && window.location.pathname.startsWith('/cruise')) gameCode = 'casual-cascade-cruise';
+    if (!gameCode && (window.location.pathname.startsWith('/gemfall') || window.location.pathname.startsWith('/casual-cascade-gemfall'))) {
+      gameCode = 'casual-cascade-gemfall';
+    }
 
     if (apiBase) {
       state.mode = 'real';
@@ -2275,8 +2659,20 @@
     $('btn-banner-leave').addEventListener('click', handleLeave);
 
     $('btn-spin').addEventListener('click', () => doSpin());
-    $('btn-auto-spin').addEventListener('click', () => runAutoSpin(5));
+    $('btn-auto-spin').addEventListener('click', () => {
+      const n = Number($('sel-auto-count')?.value || 10) || 10;
+      runAutoSpin(n);
+    });
     $('btn-stop-auto').addEventListener('click', stopAutoSpin);
+
+    // 点击盘面任意格子弹出动态折算赔率与特殊机制预览卡（策划 4.2 -> 11）
+    const onBoardCellClick = (e) => {
+      const cell = e.target.closest('.cell[data-cell-sym]');
+      if (!cell) return;
+      showCellPreview(cell.dataset.cellSym, cell.dataset.cellCoord || '');
+    };
+    $('mid-board-grid')?.addEventListener('click', onBoardCellClick);
+    $('top-board-grid')?.addEventListener('click', onBoardCellClick);
 
     // 消除步骤播放器
     $('btn-step-init').addEventListener('click', () => { stopPlayback(); state.frameIndex = 0; renderCurrentFrame(); });
@@ -2300,29 +2696,44 @@
     $('btn-open-motion')?.addEventListener('click', openCurrentSpinMotion);
     $('btn-open-ways')?.addEventListener('click', openCurrentSpinWays);
 
-    // 离线剧本按钮
-    document.querySelectorAll('#scenario-bar .chip').forEach((chip) => {
-      chip.addEventListener('click', async () => {
-        const sc = chip.dataset.scenario;
-        const res = await apiCall('POST', '/mock/scenario', { body: { scenario: sc }, label: `离线剧本: ${sc}` });
-        if (res.status === 200) {
-          document.querySelectorAll('#scenario-bar .chip').forEach((c) => c.classList.remove('active'));
-          if (sc !== 'reset') chip.classList.add('active');
-          if (sc === 'reset') {
-            showToast('♻️ 离线演示余额与记录已全部重置');
-            await refreshLobbyAndAccount();
-            await enterGame($('sel-game').value);
-            await loadHistory(true);
-          } else if (sc === 'free_spin' || sc === 'capped') {
-            if ($('sel-game').value !== 'casual-cascade-cruise') {
-              await enterGame('casual-cascade-cruise');
-            }
-            showToast(`🎬 已预设下一转剧本（已自动切到 cruise），点「旋转 Spin」即可触发！`);
-          } else {
-            showToast(`🎬 已预设下一转剧本，点「旋转 Spin」生效！`);
-          }
+    // 离线剧本按钮（事件委托，支持按当前游戏动态渲染不同专属剧本）
+    renderScenarioBar();
+    $('scenario-bar')?.addEventListener('click', async (e) => {
+      const chip = e.target.closest('.chip[data-scenario]');
+      if (!chip) return;
+      const sc = chip.dataset.scenario;
+      const res = await apiCall('POST', '/mock/scenario', { body: { scenario: sc }, label: `离线剧本: ${sc}` });
+      if (res.status !== 200) return;
+      if (sc !== 'reset') state.activeScenario = sc;
+      else state.activeScenario = 'random';
+      renderScenarioBar();
+
+      if (sc === 'reset') {
+        showToast('♻️ 离线演示余额与记录已全部重置');
+        await refreshLobbyAndAccount();
+        await enterGame($('sel-game').value);
+        await loadHistory(true);
+      } else if (sc === 'capped') {
+        if ($('sel-game').value !== 'casual-cascade-cruise') {
+          await enterGame('casual-cascade-cruise');
         }
-      });
+        showToast('🎬 已预设 2500× 封顶剧本（cruise），点「旋转 Spin」即可触发！');
+      } else if (sc === 'wild_choice' || sc === 'retrigger') {
+        if (!isGemfallGame($('sel-game').value)) {
+          await enterGame('casual-cascade-gemfall');
+        }
+        const extraHint = sc === 'retrigger' && !state.freeSpin?.active
+          ? '（第 1 转先进 10 次免费，再点一次此剧本在免费内触发 +10 次 Retrigger！）'
+          : '';
+        showToast(`🎬 已预设宝石狂潮剧本「${sc}」${extraHint}，点「旋转 Spin」生效！`);
+      } else if (sc === 'free_spin') {
+        if (!isGemfallGame($('sel-game').value) && $('sel-game').value !== 'casual-cascade-cruise') {
+          await enterGame('casual-cascade-gemfall');
+        }
+        showToast('🎬 已预设必进免费局剧本，点「旋转 Spin」即可触发！');
+      } else {
+        showToast('🎬 已预设下一转剧本，点「旋转 Spin」生效！');
+      }
     });
 
     // 历史与详情

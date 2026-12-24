@@ -11,6 +11,7 @@ DPlay 离线仿真后端引擎（纯 Python 3 标准库，零外部依赖）
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import os
 import random
@@ -23,9 +24,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 ORDER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 DPLAY_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dplay"))
+DPLAY_GEMFALL_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "dplay-gemfall"))
 
 VOYAGE_CODE = "casual-cascade-voyage"
 CRUISE_CODE = "casual-cascade-cruise"
+GEMFALL_CODE = "casual-cascade-gemfall"
 
 FALLBACK_VOYAGE_CONFIG: Dict[str, Any] = {
     "version": "voyage-config-1",
@@ -162,6 +165,110 @@ FALLBACK_CRUISE_CONFIG: Dict[str, Any] = {
     },
 }
 
+FALLBACK_GEMFALL_CONFIG: Dict[str, Any] = {
+    "version": "gemfall-v1",
+    "rows": 4,
+    "reels": 5,
+    "symbols": [
+        {"id": "A", "kind": "normal", "name": "宝石A"},
+        {"id": "B", "kind": "normal", "name": "宝石B"},
+        {"id": "C", "kind": "normal", "name": "宝石C"},
+        {"id": "D", "kind": "normal", "name": "宝石D"},
+        {"id": "E", "kind": "normal", "name": "宝石E"},
+        {"id": "F", "kind": "normal", "name": "宝石F"},
+        {"id": "G", "kind": "normal", "name": "宝石G"},
+        {"id": "H", "kind": "normal", "name": "宝石H"},
+        {"id": "A_GOLD", "kind": "normal", "baseId": "A", "name": "镀金宝石A"},
+        {"id": "B_GOLD", "kind": "normal", "baseId": "B", "name": "镀金宝石B"},
+        {"id": "C_GOLD", "kind": "normal", "baseId": "C", "name": "镀金宝石C"},
+        {"id": "D_GOLD", "kind": "normal", "baseId": "D", "name": "镀金宝石D"},
+        {"id": "E_GOLD", "kind": "normal", "baseId": "E", "name": "镀金宝石E"},
+        {"id": "F_GOLD", "kind": "normal", "baseId": "F", "name": "镀金宝石F"},
+        {"id": "G_GOLD", "kind": "normal", "baseId": "G", "name": "镀金宝石G"},
+        {"id": "H_GOLD", "kind": "normal", "baseId": "H", "name": "镀金宝石H"},
+        {"id": "W", "kind": "wild", "name": "WILD"},
+        {"id": "S", "kind": "scatter", "name": "SCATTER"},
+    ],
+    "initialBoard": [
+        ["A", "B_GOLD", "W", "S", "C"],
+        ["D", "E", "F_GOLD", "G", "H"],
+        ["B", "W", "A", "E", "S"],
+        ["F", "C", "D", "H", "G"],
+    ],
+    "rule": {
+        "version": "gemfall-rule-1",
+        "evaluator": "ways",
+        "minMatch": 3,
+        "ladder": [1, 2, 3, 5],
+        "paytable": {
+            "A": {"3": 1000, "4": 3000, "5": 10000},
+            "B": {"3": 800, "4": 2500, "5": 8000},
+            "C": {"3": 600, "4": 2000, "5": 6000},
+            "D": {"3": 500, "4": 1500, "5": 5000},
+            "E": {"3": 300, "4": 1000, "5": 3000},
+            "F": {"3": 250, "4": 800, "5": 2500},
+            "G": {"3": 200, "4": 600, "5": 2000},
+            "H": {"3": 150, "4": 500, "5": 1500},
+        },
+    },
+    "freeLadder": [2, 4, 6, 10],
+    "wildWinPolicy": "max_total_pay",
+    "allowPureWild": True,
+    "gold": {
+        "reels": [1, 2, 3],
+        "transformTo": "S",
+        "probScale": 10000,
+        "rateNormal": [0, 420, 420, 420, 0],
+        "rateFree": [0, 500, 500, 500, 0],
+        "symbolRates": {k: 10000 for k in "ABCDEFGH"},
+    },
+    "freeSpins": {
+        "scatterThreshold": 3,
+        "initialFreeSpins": 10,
+        "extraSpinsPerScatter": 2,
+        "maxAwardPerTrigger": 16,
+        "allowRetrigger": True,
+    },
+    "bets": {
+        "sizes": [
+            "0.02", "0.05", "0.10", "0.50", "0.80",
+            "1.00", "2.00", "3.00", "5.00", "10.00",
+            "20.00", "50.00", "100.00", "200.00", "500.00",
+        ],
+        "levels": [1],
+        "defaultSize": "0.02",
+        "defaultLevel": 1,
+    },
+    "reelMode": "weights",
+    "weights": {
+        "base": {
+            "A": [42, 16, 26, 22, 34],
+            "B": [20, 44, 30, 28, 40],
+            "C": [64, 26, 44, 38, 52],
+            "D": [32, 70, 50, 48, 64],
+            "E": [118, 52, 82, 78, 92],
+            "F": [64, 134, 98, 96, 114],
+            "G": [176, 80, 120, 116, 136],
+            "H": [94, 192, 140, 136, 158],
+            "W": [0, 9, 10, 9, 0],
+            "S": [6, 4, 4, 6, 7],
+        },
+        "free": {
+            "A": [44, 18, 28, 24, 36],
+            "B": [22, 46, 32, 30, 42],
+            "C": [66, 28, 46, 40, 54],
+            "D": [34, 72, 52, 50, 66],
+            "E": [116, 54, 82, 78, 92],
+            "F": [66, 132, 98, 96, 112],
+            "G": [172, 82, 118, 114, 132],
+            "H": [92, 188, 136, 132, 152],
+            "W": [0, 11, 12, 11, 0],
+            "S": [5, 4, 4, 5, 6],
+        },
+    },
+    "limits": [{"symbol": "S", "maxPerReel": 1}],
+}
+
 
 def now_ms() -> int:
     return int(time.time() * 1000)
@@ -191,13 +298,14 @@ def format_minor(minor: int) -> str:
 
 
 def load_game_config(rel_path: str, fallback: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
-    full = os.path.join(DPLAY_ROOT, rel_path)
-    if os.path.isfile(full):
-        try:
-            with open(full, "r", encoding="utf-8") as f:
-                return json.load(f), full
-        except Exception:
-            pass
+    for root in (DPLAY_ROOT, DPLAY_GEMFALL_ROOT):
+        full = os.path.join(root, rel_path)
+        if os.path.isfile(full):
+            try:
+                with open(full, "r", encoding="utf-8") as f:
+                    return json.load(f), full
+            except Exception:
+                pass
     return copy.deepcopy(fallback), "embedded-fallback"
 
 
@@ -251,10 +359,15 @@ class MockEngine:
         self.cruise_cfg, self.cruise_cfg_source = load_game_config(
             "dplay-svc/dplay-games/dplay-cruise/configs/config.json", FALLBACK_CRUISE_CONFIG
         )
+        self.gemfall_cfg, self.gemfall_cfg_source = load_game_config(
+            "dplay-svc/dplay-games/dplay-gemfall/configs/config.json", FALLBACK_GEMFALL_CONFIG
+        )
         self.voyage_skus = build_skus("voyage", 20, self.voyage_cfg["bets"])
         self.cruise_skus = build_skus("cruise", 1, self.cruise_cfg["bets"])
+        self.gemfall_skus = build_skus("gemfall", 1, self.gemfall_cfg["bets"])
         self.voyage_sku_map = {s["sku"]: s for s in self.voyage_skus}
         self.cruise_sku_map = {s["sku"]: s for s in self.cruise_skus}
+        self.gemfall_sku_map = {s["sku"]: s for s in self.gemfall_skus}
         self.reset_state()
 
     def reset_state(self) -> None:
@@ -277,10 +390,12 @@ class MockEngine:
             self.details_by_order: Dict[str, List[Dict[str, Any]]] = {}
             # 幂等记录: (member_id, game_code, client_order_id) -> {"sku": ..., "reply": ...}
             self.idempotency: Dict[Tuple[int, str, str], Dict[str, Any]] = {}
-            # cruise 在途免费局: member_id -> state dict
+            # cruise / gemfall 在途免费局: member_id -> state dict
             self.cruise_free_spins: Dict[int, Dict[str, Any]] = {}
-            # 下一次手动触发的演示剧本: None | "big_cascade" | "free_spin" | "capped" | "no_win"
+            self.gemfall_free_spins: Dict[int, Dict[str, Any]] = {}
+            # 下一次手动触发的演示剧本
             self.next_scenario: Optional[str] = None
+            self.gemfall_pending_retrigger_members: set = set()
             # 充值幂等记录
             self.add_requests: Dict[str, int] = {}
 
@@ -353,6 +468,11 @@ class MockEngine:
                 {
                     "game_code": CRUISE_CODE,
                     "game_name": "cruise",
+                    "game_type": "cascade",
+                },
+                {
+                    "game_code": GEMFALL_CODE,
+                    "game_name": "gemfall",
                     "game_type": "cascade",
                 },
             ]
@@ -484,7 +604,7 @@ class MockEngine:
                 return self.ok({"scenario": None, "reset": True})
             if action in ("", "random"):
                 self.next_scenario = None
-            elif action in ("big_cascade", "free_spin", "capped", "no_win"):
+            elif action in ("big_cascade", "free_spin", "capped", "no_win", "gold_to_scatter", "wild_choice", "retrigger"):
                 self.next_scenario = action
             else:
                 return self.fail(400, "invalid_request", f"unknown scenario: {action}")
@@ -567,10 +687,78 @@ class MockEngine:
                     }
                 return self.ok(data)
 
+            if game_code == GEMFALL_CODE:
+                cfg = self.gemfall_cfg
+                syms_out = []
+                for s in cfg["symbols"]:
+                    item: Dict[str, Any] = {"id": s["id"], "kind": s["kind"]}
+                    if s.get("baseId"):
+                        item["base_id"] = s["baseId"]
+                        item["gold"] = True
+                    syms_out.append(item)
+                fs_cfg = cfg.get("freeSpins", {})
+                thresh = int(fs_cfg.get("scatterThreshold", 3))
+                init_fs = int(fs_cfg.get("initialFreeSpins", 10))
+                extra_fs = int(fs_cfg.get("extraSpinsPerScatter", 2))
+                cap_fs = int(fs_cfg.get("maxAwardPerTrigger", 16))
+                awards_map = {}
+                for k in range(thresh, thresh + 4):
+                    raw_aw = init_fs + (k - thresh) * extra_fs
+                    awards_map[str(k)] = min(raw_aw, cap_fs) if cap_fs > 0 else raw_aw
+
+                rules_obj: Dict[str, Any] = {
+                    "evaluator": cfg["rule"]["evaluator"],
+                    "min_match": cfg["rule"]["minMatch"],
+                    "max_ways": int(cfg["rows"]) ** int(cfg["reels"]),
+                    "ladder": list(cfg["rule"]["ladder"]),
+                    "free_ladder": list(cfg.get("freeLadder", [2, 4, 6, 10])),
+                    "wild_win_policy": cfg.get("wildWinPolicy", "max_total_pay"),
+                    "allow_pure_wild": bool(cfg.get("allowPureWild", True)),
+                    "gold_reels": list(cfg["gold"]["reels"]),
+                    "gold_transform_to": cfg["gold"].get("transformTo", "S"),
+                    "free_spin_awards": awards_map,
+                    "allow_retrigger": bool(fs_cfg.get("allowRetrigger", True)),
+                    "paytable_scale": 10000,
+                    "paytable": copy.deepcopy(cfg["rule"]["paytable"]),
+                }
+                max_win_bp = int(cfg["rule"].get("maxWin", 0))
+                if max_win_bp > 0:
+                    rules_obj["max_win_multiplier"] = max_win_bp // 10000
+
+                data = {
+                    "game_code": GEMFALL_CODE,
+                    "game_name": "gemfall",
+                    "game_type": "cascade",
+                    "config_version": cfg["version"],
+                    "rules_version": cfg["rule"]["version"],
+                    "layout": {"rows": cfg["rows"], "cols": cfg["reels"]},
+                    "initial_board": {"mid_board": copy.deepcopy(cfg["initialBoard"])},
+                    "symbols": syms_out,
+                    "sku": copy.deepcopy(self.gemfall_skus),
+                    "rules": rules_obj,
+                }
+                fs = self.gemfall_free_spins.get(member["member_id"])
+                if fs and fs["remaining_spins"] > 0:
+                    data["free_spin"] = {
+                        "active": True,
+                        "order_id": fs["order_id"],
+                        "sku": fs["sku"],
+                        "initial_spins": fs["initial_spins"],
+                        "extra_spins": fs["extra_spins"],
+                        "total_spins": fs["total_spins"],
+                        "remaining_spins": fs["remaining_spins"],
+                        "completed_spins": fs["completed_spins"],
+                        "base_win": format_minor(fs["base_win_minor"]),
+                        "free_win": format_minor(fs["free_win_minor"]),
+                        "total_win": format_minor(fs["base_win_minor"] + fs["free_win_minor"]),
+                        "last_board": {"mid_board": copy.deepcopy(fs["last_board"])},
+                    }
+                return self.ok(data)
+
             return self.fail(404, "not_found", "游戏不存在或未开放")
 
     def handle_leave(self, game_code: str, member: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
-        if game_code not in (VOYAGE_CODE, CRUISE_CODE):
+        if game_code not in (VOYAGE_CODE, CRUISE_CODE, GEMFALL_CODE):
             return self.fail(404, "not_found", "游戏不存在或未开放")
         # 严格遵循契约：不撤销 token，不改动余额，不清免费旋转状态
         return self.ok(None)
@@ -579,7 +767,7 @@ class MockEngine:
     # /spin 入口（严格校验未知字段、幂等与冲突）
     # ------------------------------------------------------------------
     def handle_spin(self, game_code: str, member: Dict[str, Any], body: Any) -> Tuple[int, Dict[str, Any]]:
-        if game_code not in (VOYAGE_CODE, CRUISE_CODE):
+        if game_code not in (VOYAGE_CODE, CRUISE_CODE, GEMFALL_CODE):
             return self.fail(404, "not_found", "游戏不存在或未开放")
         if not isinstance(body, dict):
             return self.fail(400, "invalid_request", "请求体必须为 JSON 对象")
@@ -598,6 +786,8 @@ class MockEngine:
                 return self.fail(403, "account_disabled", "账户状态异常")
             if game_code == VOYAGE_CODE:
                 return self._spin_voyage(member, client_order_id, sku_code)
+            if game_code == GEMFALL_CODE:
+                return self._spin_gemfall(member, client_order_id, sku_code)
             return self._spin_cruise(member, client_order_id, sku_code)
 
     # ------------------------------------------------------------------
@@ -1380,6 +1570,665 @@ class MockEngine:
             "snapshot_type": "cascade",
             "snapshot_version": 1,
             "config_version": self.cruise_cfg["version"],
+            "settlement_type": "draw",
+            "win": format_minor(res["win_minor"]),
+            "settlement_count": awarded,
+            "cascade_count": len(res["cascades_snap"]),
+            "created_at": ts_str,
+            "snapshot": snap_obj,
+        }]
+        self.idempotency[idem_key] = {
+            "allowed_skus": {sku_code},
+            "reply": copy.deepcopy(reply),
+        }
+        return self.ok(reply)
+
+    # ------------------------------------------------------------------
+    # Gemfall Rush (4x5 + 单格WILD择高 + 镀金原地转S + 双阶梯 + 可Retrigger免费局)
+    # ------------------------------------------------------------------
+    def _gemfall_symbol_maps(self) -> Tuple[Dict[str, str], Dict[str, str], List[str]]:
+        cfg = self.gemfall_cfg
+        base_of: Dict[str, str] = {}
+        gold_of_base: Dict[str, str] = {}
+        normals: List[str] = []
+        for s in cfg["symbols"]:
+            sid = s["id"]
+            bid = s.get("baseId")
+            if bid:
+                base_of[sid] = bid
+                gold_of_base[bid] = sid
+            else:
+                base_of[sid] = sid
+                if s["kind"] == "normal":
+                    normals.append(sid)
+        normals.sort()
+        return base_of, gold_of_base, normals
+
+    def _gemfall_draw_cell(self, mode: str, col: int, existing_col_syms: List[str]) -> str:
+        cfg = self.gemfall_cfg
+        base_of, gold_of_base, _ = self._gemfall_symbol_maps()
+        w_table = cfg["weights"]["free" if mode == "free" else "base"]
+        has_scatter = any(x == "S" for x in existing_col_syms)
+        choices: List[Tuple[str, int]] = []
+        for sym, arr in w_table.items():
+            w = int(arr[col])
+            if w <= 0:
+                continue
+            if sym == "S" and has_scatter:
+                continue
+            choices.append((sym, w))
+        picked = weighted_pick(self._rng, choices)
+        gold_cfg = cfg["gold"]
+        if col in gold_cfg["reels"] and picked in gold_of_base:
+            prob_scale = int(gold_cfg.get("probScale", 10000))
+            rates = gold_cfg["rateFree" if mode == "free" else "rateNormal"]
+            col_rate = int(rates[col])
+            sym_rate = int(gold_cfg.get("symbolRates", {}).get(picked, prob_scale))
+            thresh = (col_rate * sym_rate) // prob_scale
+            if thresh > 0 and self._rng.randrange(prob_scale) < thresh:
+                return gold_of_base[picked]
+        return picked
+
+    def _gemfall_evaluate_board(self, mid_board: List[List[str]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        cfg = self.gemfall_cfg
+        rows = int(cfg["rows"])
+        cols = int(cfg["reels"])
+        min_match = int(cfg["rule"]["minMatch"])
+        paytable = cfg["rule"]["paytable"]
+        allow_pure_wild = bool(cfg.get("allowPureWild", True))
+        base_of, _, normals = self._gemfall_symbol_maps()
+
+        wild_cells: List[Tuple[int, int]] = [
+            (r, c) for c in range(cols) for r in range(rows) if mid_board[r][c] == "W"
+        ]
+
+        def eval_with_assignment(assign_map: Dict[Tuple[int, int], str]) -> Tuple[int, Tuple[str, ...], List[Dict[str, Any]], List[Dict[str, Any]]]:
+            wins_raw: List[Dict[str, Any]] = []
+            used_wilds: List[Tuple[int, int, str]] = []
+            for sym in normals:
+                pays = paytable.get(sym)
+                if not pays:
+                    continue
+                col_cells: List[List[Tuple[int, int]]] = []
+                for c in range(cols):
+                    matched = []
+                    for r in range(rows):
+                        cell_sym = mid_board[r][c]
+                        if cell_sym == "W":
+                            if assign_map.get((r, c)) == sym:
+                                matched.append((r, c))
+                        elif base_of.get(cell_sym) == sym:
+                            matched.append((r, c))
+                    if matched:
+                        col_cells.append(matched)
+                    else:
+                        break
+                count = len(col_cells)
+                if count < min_match:
+                    continue
+                if not allow_pure_wild:
+                    has_real = any(mid_board[r][c] != "W" for cs in col_cells for (r, c) in cs)
+                    if not has_real:
+                        continue
+                odds = int(pays.get(str(count), 0))
+                if odds <= 0:
+                    continue
+                col_counts = [len(cs) for cs in col_cells]
+                ways = 1
+                for cc in col_counts:
+                    ways *= cc
+                pay_coins = odds * ways
+                flat_cells = [{"row": r, "col": c} for cs in col_cells for (r, c) in cs]
+                for cs in col_cells:
+                    for (r, c) in cs:
+                        if mid_board[r][c] == "W":
+                            used_wilds.append((r, c, sym))
+                wins_raw.append({
+                    "symbol": sym,
+                    "count": count,
+                    "ways": ways,
+                    "col_counts": col_counts,
+                    "odds": odds,
+                    "pay_coins": pay_coins,
+                    "cells": flat_cells,
+                })
+            total_coins = sum(w["pay_coins"] for w in wins_raw)
+            # 平局时优先按宝石 ID 较小者（A < B < ... < H）获胜
+            win_syms_tuple = tuple(w["symbol"] for w in wins_raw)
+            used_wilds.sort(key=lambda x: (x[1], x[0]))
+            wild_assign_out = [{"cell": {"row": r, "col": c}, "as": s} for (r, c, s) in used_wilds]
+            return total_coins, win_syms_tuple, wins_raw, wild_assign_out
+
+        if not wild_cells:
+            _, _, wins_raw, wild_assign_out = eval_with_assignment({})
+        else:
+            # 为每颗 W 剪枝候选目标符号：仅保留从第 0 列起至少能不断列延伸到 max(min_match-1, c) 的符号
+            cand_per_wild: List[List[str]] = []
+            for (_wr, wc) in wild_cells:
+                need_upto = max(min_match - 1, wc)
+                cands = []
+                for sym in normals:
+                    reachable = True
+                    for col in range(need_upto + 1):
+                        if not any(mid_board[r][col] == "W" or base_of.get(mid_board[r][col]) == sym for r in range(rows)):
+                            reachable = False
+                            break
+                    if reachable:
+                        cands.append(sym)
+                if not cands:
+                    cands = [normals[0]]
+                cand_per_wild.append(cands)
+
+            best_coins = -1
+            best_tie_key: Optional[Tuple[Any, ...]] = None
+            wins_raw = []
+            wild_assign_out = []
+            for combo in itertools.product(*cand_per_wild):
+                amap = {wild_cells[i]: combo[i] for i in range(len(wild_cells))}
+                t_coins, win_syms, w_list, wa_list = eval_with_assignment(amap)
+                # 希望 t_coins 越大越好；平局时替代的目标符号字典序越小越好（"A" < "B"）
+                tie_key = (win_syms if win_syms else ("~",), combo)
+                if t_coins > best_coins or (t_coins == best_coins and (best_tie_key is None or tie_key < best_tie_key)):
+                    best_coins = t_coins
+                    best_tie_key = tie_key
+                    wins_raw = w_list
+                    wild_assign_out = wa_list
+
+        # 飞书策划 4.2.3 备注 c：同轮多个符号中奖按基础赔率从小到大排列（同赔率按符号 ID 升序）
+        wins_raw.sort(key=lambda w: (w["odds"], w["symbol"]))
+        return wins_raw, wild_assign_out
+
+    def _gemfall_calc_awarded(self, scatters: int, is_free: bool) -> int:
+        fs_cfg = self.gemfall_cfg.get("freeSpins", {})
+        if is_free and not bool(fs_cfg.get("allowRetrigger", True)):
+            return 0
+        thresh = int(fs_cfg.get("scatterThreshold", 3))
+        if scatters < thresh:
+            return 0
+        init_s = int(fs_cfg.get("initialFreeSpins", 10))
+        extra_s = int(fs_cfg.get("extraSpinsPerScatter", 2))
+        cap_s = int(fs_cfg.get("maxAwardPerTrigger", 16))
+        raw = init_s + (scatters - thresh) * extra_s
+        return min(raw, cap_s) if cap_s > 0 else raw
+
+    def _gemfall_run_single_spin(
+        self, mode: str, bet_minor: int, scenario: Optional[str]
+    ) -> Dict[str, Any]:
+        cfg = self.gemfall_cfg
+        rows = int(cfg["rows"])
+        cols = int(cfg["reels"])
+        ladder = list(cfg.get("freeLadder", [2, 4, 6, 10])) if mode == "free" else list(cfg["rule"]["ladder"])
+        transform_to = cfg["gold"].get("transformTo", "S")
+        base_of, gold_of_base, _ = self._gemfall_symbol_maps()
+        gold_ids = set(gold_of_base.values())
+
+        scripted_fills: List[List[List[str]]] = []
+        if scenario == "big_cascade":
+            # 连续 4 轮消除升满阶梯 [1x -> 2x -> 3x -> 5x]（或免费 [2x -> 4x -> 6x -> 10x]），且第 4 轮含镀金转 S！
+            mid_board = [
+                ["H", "H", "H", "G", "D"],
+                ["E", "F", "B", "G", "D"],
+                ["E", "F", "B", "G", "D"],
+                ["E", "F", "B", "G", "D"],
+            ]
+            scripted_fills = [
+                [["C"], ["C"], ["C"], [], []],
+                [["D"], ["D"], ["D"], [], []],
+                [["A"], ["A_GOLD"], ["A"], [], []],
+                [["E"], [], ["B"], [], []],
+            ]
+        elif scenario in ("free_spin", "gold_to_scatter") or (scenario == "retrigger"):
+            # 第 1 轮：(0,1)A_GOLD 与 (1,2)B_GOLD 同时参与中奖原地翻转为 2 颗 S 并随下方消除下落，加上 (3,4)S 凑齐 3 颗 S 触发 10 次免费转！
+            mid_board = [
+                ["A", "A_GOLD", "A", "E", "F"],
+                ["B", "B", "B_GOLD", "G", "H"],
+                ["E", "F", "G", "H", "D"],
+                ["F", "G", "H", "D", "S"],
+            ]
+            scripted_fills = [
+                [["D", "G"], ["E"], ["F"], [], []],
+            ]
+        elif scenario == "wild_choice":
+            # (0,1)W 同时可连 A（3连1路=1000）与 B（3连2路=1600），且 C 另有不占 W 的自然 3连(600) -> W 择高绑定 B，保留 C！
+            mid_board = [
+                ["A", "W", "A", "E", "F"],
+                ["B", "F", "B", "G", "H"],
+                ["B", "G", "H", "D", "E"],
+                ["C", "C", "C", "H", "D"],
+            ]
+            scripted_fills = [
+                [["E", "F", "G"], ["D", "H"], ["E", "F"], [], []],
+            ]
+        elif scenario == "no_win":
+            mid_board = [
+                ["A", "E", "A", "E", "A"],
+                ["B", "F", "B", "F", "B"],
+                ["C", "G", "C", "G", "C"],
+                ["D", "H", "D", "H", "S"],
+            ]
+        else:
+            mid_board = [["" for _ in range(cols)] for _ in range(rows)]
+            for c in range(cols):
+                col_syms: List[str] = []
+                for r in range(rows):
+                    sym = self._gemfall_draw_cell(mode, c, col_syms)
+                    col_syms.append(sym)
+                    mid_board[r][c] = sym
+
+        initial_mid = copy.deepcopy(mid_board)
+        cascades_view: List[Dict[str, Any]] = []
+        cascades_snap: List[Dict[str, Any]] = []
+        acc_win_minor = 0
+        acc_win_coins = 0
+
+        for step_idx in range(40):
+            board_before = copy.deepcopy(mid_board)
+            wins_raw, wild_assignments = self._gemfall_evaluate_board(mid_board)
+            if not wins_raw:
+                break
+
+            mult = int(ladder[min(step_idx, len(ladder) - 1)])
+            wins_view: List[Dict[str, Any]] = []
+            wins_snap: List[Dict[str, Any]] = []
+            hit_coords = set()
+
+            for w in wins_raw:
+                # 唯一锁定公式：128-bit 语义整数先乘当轮连消倍率再独立 ÷10000 向下取整
+                item_minor = (bet_minor * int(w["pay_coins"]) * mult) // 10000
+                pay_str = format_minor(item_minor)
+                for cell in w["cells"]:
+                    hit_coords.add((cell["row"], cell["col"]))
+                w_entry = {
+                    "symbol": w["symbol"],
+                    "count": w["count"],
+                    "ways": w["ways"],
+                    "col_counts": list(w["col_counts"]),
+                    "odds": w["odds"],
+                    "pay_coins": w["pay_coins"],
+                    "cells": copy.deepcopy(w["cells"]),
+                    "pay": pay_str,
+                }
+                wins_view.append(w_entry)
+                wins_snap.append(copy.deepcopy(w_entry))
+
+            step_minor = sum(parse_minor(w["pay"]) for w in wins_view)
+            step_coins = sum(int(w["pay_coins"]) * mult for w in wins_view)
+            acc_win_minor += step_minor
+            acc_win_coins += step_coins
+
+            # 区分镀金原地转 SCATTER（不进 removed）与普通/WILD 消除
+            transforms: List[Dict[str, Any]] = []
+            removed_set = set()
+            for (r, c) in sorted(hit_coords, key=lambda x: (x[1], x[0])):
+                cur_sym = mid_board[r][c]
+                if cur_sym in gold_ids:
+                    transforms.append({
+                        "cell": {"row": r, "col": c},
+                        "from": cur_sym,
+                        "to": transform_to,
+                    })
+                    mid_board[r][c] = transform_to
+                else:
+                    removed_set.add((r, c))
+
+            removed_list = [{"row": r, "col": c} for (r, c) in sorted(removed_set, key=lambda x: (x[1], x[0]))]
+            moves: List[Dict[str, Any]] = []
+            placed: List[Dict[str, Any]] = []
+
+            script_step = scripted_fills[step_idx] if step_idx < len(scripted_fills) else None
+            for col in range(cols):
+                survivors = [(r, mid_board[r][col]) for r in range(rows) if (r, col) not in removed_set]
+                missing = rows - len(survivors)
+                existing_syms = [sym for (_r, sym) in survivors]
+                new_syms: List[str] = []
+                if script_step is not None and col < len(script_step) and len(script_step[col]) == missing:
+                    new_syms = list(script_step[col])
+                else:
+                    for _ in range(missing):
+                        ns = self._gemfall_draw_cell(mode, col, existing_syms + new_syms)
+                        new_syms.append(ns)
+
+                for idx_new, sym in enumerate(new_syms):
+                    mid_board[idx_new][col] = sym
+                    placed.append({"cell": {"row": idx_new, "col": col}, "symbol": sym})
+                for idx_surv, (old_r, sym) in enumerate(survivors):
+                    new_r = missing + idx_surv
+                    mid_board[new_r][col] = sym
+                    if old_r != new_r:
+                        moves.append({"from": {"row": old_r, "col": col}, "to": {"row": new_r, "col": col}})
+
+            cascades_view.append({
+                "index": step_idx,
+                "wins": wins_view,
+                "multiplier": mult,
+                "win": format_minor(step_minor),
+                "wild_assignments": wild_assignments,
+                "transforms": transforms,
+                "removed": removed_list,
+                "moves": moves,
+                "placed": placed,
+            })
+            cascades_snap.append({
+                "index": step_idx,
+                "board": {"mid_board": board_before},
+                "wins": wins_snap,
+                "multiplier": mult,
+                "win_coins": step_coins,
+                "win": format_minor(step_minor),
+                "wild_assignments": copy.deepcopy(wild_assignments),
+                "transforms": copy.deepcopy(transforms),
+                "removed": copy.deepcopy(removed_list),
+                "moves": copy.deepcopy(moves),
+                "placed": copy.deepcopy(placed),
+                "after": {"mid_board": copy.deepcopy(mid_board)},
+            })
+
+        scatters = sum(1 for r in range(rows) for c in range(cols) if mid_board[r][c] == "S")
+        return {
+            "initial": initial_mid,
+            "final": copy.deepcopy(mid_board),
+            "cascades_view": cascades_view,
+            "cascades_snap": cascades_snap,
+            "win_minor": acc_win_minor,
+            "win_coins": acc_win_coins,
+            "scatters": scatters,
+        }
+
+    def _spin_gemfall(self, member: Dict[str, Any], client_order_id: str, sku_code: str) -> Tuple[int, Dict[str, Any]]:
+        mid = member["member_id"]
+        idem_key = (mid, GEMFALL_CODE, client_order_id)
+        if idem_key in self.idempotency:
+            rec = self.idempotency[idem_key]
+            if sku_code not in rec["allowed_skus"]:
+                return self.fail(409, "order_conflict", "同一 order_id 不允许更换不同 sku 重试")
+            return self.ok(copy.deepcopy(rec["reply"]))
+
+        active_fs = self.gemfall_free_spins.get(mid)
+        scenario = self.next_scenario
+        self.next_scenario = None
+
+        # 场景 A：进行中的免费旋转（支持无上限 Retrigger 与压哨最后一转追加！）
+        if active_fs and active_fs["remaining_spins"] > 0:
+            locked_sku = active_fs["sku"]
+            if sku_code not in ("free", locked_sku):
+                return self.fail(400, "invalid_bet", "免费旋转进行中，不能切换下注规格，请传 sku: \"free\"")
+            sku_obj = self.gemfall_sku_map[locked_sku]
+            bet_minor = parse_minor(sku_obj["total"])
+
+            eff_scenario = scenario
+            if eff_scenario is None and mid in self.gemfall_pending_retrigger_members:
+                eff_scenario = "retrigger"
+                self.gemfall_pending_retrigger_members.discard(mid)
+
+            res = self._gemfall_run_single_spin("free", bet_minor, eff_scenario)
+            retrigger = self._gemfall_calc_awarded(res["scatters"], True)
+
+            active_fs["extra_spins"] += retrigger
+            active_fs["total_spins"] = active_fs["initial_spins"] + active_fs["extra_spins"]
+            active_fs["completed_spins"] += 1
+            active_fs["remaining_spins"] = active_fs["remaining_spins"] - 1 + retrigger
+            active_fs["free_win_minor"] += res["win_minor"]
+            active_fs["last_board"] = res["final"]
+
+            seq = 1 + active_fs["completed_spins"]
+            is_last = active_fs["remaining_spins"] == 0
+            total_win_minor = active_fs["base_win_minor"] + active_fs["free_win_minor"]
+
+            balance_before_minor = member["balance_minor"]
+            if is_last:
+                member["balance_minor"] += total_win_minor
+
+            fs_view = {
+                "active": not is_last,
+                "order_id": active_fs["order_id"],
+                "sku": locked_sku,
+                "initial_spins": active_fs["initial_spins"],
+                "extra_spins": active_fs["extra_spins"],
+                "total_spins": active_fs["total_spins"],
+                "remaining_spins": active_fs["remaining_spins"],
+                "completed_spins": active_fs["completed_spins"],
+                "base_win": format_minor(active_fs["base_win_minor"]),
+                "free_win": format_minor(active_fs["free_win_minor"]),
+                "total_win": format_minor(total_win_minor),
+            }
+            reply: Dict[str, Any] = {
+                "game_code": GEMFALL_CODE,
+                "order_id": active_fs["order_id"],
+                "mode": "free",
+                "seq": seq,
+                "currency": member["currency"],
+                "sku": locked_sku,
+                "win": format_minor(res["win_minor"]),
+                "balance": format_minor(member["balance_minor"]),
+                "free_spin": fs_view,
+                "spin": {
+                    "initial": {"mid_board": res["initial"]},
+                    "cascades": res["cascades_view"],
+                    "final": {"mid_board": res["final"]},
+                },
+            }
+            if res["scatters"] > 0:
+                reply["scatters"] = res["scatters"]
+            if retrigger > 0:
+                reply["free_spins_awarded"] = retrigger
+
+            ts_str = now_rfc3339()
+            snap_free: Dict[str, Any] = {
+                "seed": active_fs["seed"],
+                "mode": "free",
+                "seq": seq,
+                "configVersion": self.gemfall_cfg["version"],
+                "rulesVersion": f"{self.gemfall_cfg['rule']['version']}:free:{self.gemfall_cfg.get('wildWinPolicy', 'max_total_pay')}",
+                "bet": {
+                    "sku": locked_sku,
+                    "mode": "normal",
+                    "base": 1,
+                    "size": sku_obj["spec"]["bet_size"],
+                    "level": sku_obj["spec"]["bet_level"],
+                    "total": sku_obj["total"],
+                    "scale": 10000,
+                },
+                "winCoins": res["win_coins"],
+                "win": format_minor(res["win_minor"]),
+                "balanceBefore": format_minor(balance_before_minor),
+                "balanceAfter": format_minor(member["balance_minor"]),
+                "freeSpin": {
+                    "active": not is_last,
+                    "orderId": active_fs["order_id"],
+                    "sku": locked_sku,
+                    "initialSpins": active_fs["initial_spins"],
+                    "extraSpins": active_fs["extra_spins"],
+                    "totalSpins": active_fs["total_spins"],
+                    "remainingSpins": active_fs["remaining_spins"],
+                    "completedSpins": active_fs["completed_spins"],
+                    "baseWin": format_minor(active_fs["base_win_minor"]),
+                    "freeWin": format_minor(active_fs["free_win_minor"]),
+                    "totalWin": format_minor(total_win_minor),
+                },
+                "spin": {
+                    "attempts": 1,
+                    "initial": {"mid_board": res["initial"]},
+                    "cascades": res["cascades_snap"],
+                    "final": {"mid_board": res["final"]},
+                    "win_coins": res["win_coins"],
+                    "win": format_minor(res["win_minor"]),
+                    "scatters": res["scatters"],
+                },
+            }
+            if retrigger > 0:
+                snap_free["freeSpinsAwarded"] = retrigger
+
+            self.details_by_order[active_fs["order_id"]].append({
+                "seq": seq,
+                "snapshot_type": "cascade",
+                "snapshot_version": 1,
+                "config_version": self.gemfall_cfg["version"],
+                "settlement_type": "free",
+                "win": format_minor(res["win_minor"]),
+                "settlement_count": retrigger,
+                "cascade_count": len(res["cascades_snap"]),
+                "created_at": ts_str,
+                "snapshot": snap_free,
+            })
+
+            if is_last:
+                parent_order = self.orders_by_id[active_fs["order_id"]]
+                parent_order["win"] = format_minor(total_win_minor)
+                parent_order["status"] = "settled"
+                parent_order["settled_at"] = ts_str
+                self.settled_orders.append(parent_order)
+                del self.gemfall_free_spins[mid]
+
+            self.idempotency[idem_key] = {
+                "allowed_skus": {"free", locked_sku},
+                "reply": copy.deepcopy(reply),
+            }
+            return self.ok(reply)
+
+        # 场景 B：无进行中免费局 -> 新开主游戏付费旋转
+        if sku_code == "free":
+            return self.fail(400, "invalid_bet", "当前没有进行中的免费旋转，请拉取 /enter 确认状态")
+        sku_obj = self.gemfall_sku_map.get(sku_code)
+        if not sku_obj or not sku_obj.get("enabled"):
+            return self.fail(400, "invalid_bet", "无效或已下架的下注规格 sku")
+
+        bet_minor = parse_minor(sku_obj["total"])
+        if member["balance_minor"] < bet_minor:
+            return self.fail(402, "insufficient_balance", "余额不足")
+
+        if scenario == "retrigger":
+            self.gemfall_pending_retrigger_members.add(mid)
+
+        res = self._gemfall_run_single_spin("base", bet_minor, scenario)
+        awarded = self._gemfall_calc_awarded(res["scatters"], False)
+
+        server_order_id = f"G{mid}-{client_order_id}"
+        seed_str = str(self._rng.getrandbits(64))
+        ts_str = now_rfc3339()
+        order_seq_id = self.next_order_seq
+        self.next_order_seq += 1
+
+        balance_before_minor = member["balance_minor"]
+        member["balance_minor"] -= bet_minor
+        if awarded == 0:
+            member["balance_minor"] += res["win_minor"]
+
+        reply = {
+            "game_code": GEMFALL_CODE,
+            "order_id": server_order_id,
+            "mode": "base",
+            "seq": 1,
+            "currency": member["currency"],
+            "sku": sku_code,
+            "win": format_minor(res["win_minor"]),
+            "balance": format_minor(member["balance_minor"]),
+            "spin": {
+                "initial": {"mid_board": res["initial"]},
+                "cascades": res["cascades_view"],
+                "final": {"mid_board": res["final"]},
+            },
+        }
+        if res["scatters"] > 0:
+            reply["scatters"] = res["scatters"]
+
+        snap_obj: Dict[str, Any] = {
+            "seed": seed_str,
+            "mode": "base",
+            "seq": 1,
+            "configVersion": self.gemfall_cfg["version"],
+            "rulesVersion": f"{self.gemfall_cfg['rule']['version']}:base:{self.gemfall_cfg.get('wildWinPolicy', 'max_total_pay')}",
+            "bet": {
+                "sku": sku_code,
+                "mode": "normal",
+                "base": 1,
+                "size": sku_obj["spec"]["bet_size"],
+                "level": sku_obj["spec"]["bet_level"],
+                "total": sku_obj["total"],
+                "scale": 10000,
+            },
+            "winCoins": res["win_coins"],
+            "win": format_minor(res["win_minor"]),
+            "balanceBefore": format_minor(balance_before_minor),
+            "balanceAfter": format_minor(member["balance_minor"]),
+            "spin": {
+                "attempts": 1,
+                "initial": {"mid_board": res["initial"]},
+                "cascades": res["cascades_snap"],
+                "final": {"mid_board": res["final"]},
+                "win_coins": res["win_coins"],
+                "win": format_minor(res["win_minor"]),
+                "scatters": res["scatters"],
+            },
+        }
+
+        order_record: Dict[str, Any] = {
+            "_seq_id": order_seq_id,
+            "_member_id": mid,
+            "_created_ts": int(time.time()),
+            "order_id": server_order_id,
+            "game_id": 12,
+            "game_name": "gemfall",
+            "bet_type": "spin",
+            "currency": member["currency"],
+            "bet_amount": format_minor(bet_minor),
+            "win": format_minor(res["win_minor"]),
+            "status": "pending" if awarded > 0 else "settled",
+            "created_at": ts_str,
+        }
+        if awarded == 0:
+            order_record["settled_at"] = ts_str
+
+        if awarded > 0:
+            reply["free_spins_awarded"] = awarded
+            reply["free_spin"] = {
+                "active": True,
+                "order_id": server_order_id,
+                "sku": sku_code,
+                "initial_spins": awarded,
+                "extra_spins": 0,
+                "total_spins": awarded,
+                "remaining_spins": awarded,
+                "completed_spins": 0,
+                "base_win": format_minor(res["win_minor"]),
+                "free_win": "0.00",
+                "total_win": format_minor(res["win_minor"]),
+            }
+            snap_obj["freeSpinsAwarded"] = awarded
+            snap_obj["freeSpin"] = {
+                "active": True,
+                "orderId": server_order_id,
+                "sku": sku_code,
+                "initialSpins": awarded,
+                "extraSpins": 0,
+                "totalSpins": awarded,
+                "remainingSpins": awarded,
+                "completedSpins": 0,
+                "baseWin": format_minor(res["win_minor"]),
+                "freeWin": "0.00",
+                "totalWin": format_minor(res["win_minor"]),
+            }
+            self.gemfall_free_spins[mid] = {
+                "order_id": server_order_id,
+                "seed": seed_str,
+                "sku": sku_code,
+                "initial_spins": awarded,
+                "extra_spins": 0,
+                "total_spins": awarded,
+                "remaining_spins": awarded,
+                "completed_spins": 0,
+                "base_win_minor": res["win_minor"],
+                "free_win_minor": 0,
+                "last_board": res["final"],
+            }
+        else:
+            self.settled_orders.append(order_record)
+
+        self.orders_by_id[server_order_id] = order_record
+        self.details_by_order[server_order_id] = [{
+            "seq": 1,
+            "snapshot_type": "cascade",
+            "snapshot_version": 1,
+            "config_version": self.gemfall_cfg["version"],
             "settlement_type": "draw",
             "win": format_minor(res["win_minor"]),
             "settlement_count": awarded,

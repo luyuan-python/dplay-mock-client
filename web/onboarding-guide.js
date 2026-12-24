@@ -63,7 +63,7 @@
       step: 1,
       title: '进大厅拉取上线游戏',
       designer: '打开大厅看到有哪些游戏可以玩（此时还没登录也能看列表）。',
-      dev: 'GET /api/lobby/games（公开免鉴权），拿到每个游戏的唯一编码 game_code（如 casual-cascade-voyage / casual-cascade-cruise）。',
+      dev: 'GET /api/lobby/games（公开免鉴权），拿到每个游戏的唯一编码 game_code（如 casual-cascade-voyage / casual-cascade-cruise / casual-cascade-gemfall）。',
     },
     {
       step: 2,
@@ -85,9 +85,9 @@
     },
     {
       step: 5,
-      title: '免费旋转与 2500× 封顶（cruise）',
-      designer: '终盘出现 ≥4 个 🌟 夺宝送 8/10/12 次免费转：免费转不扣本金，奖金先暂存，打完最后 1 次一次性入账！单转最高赢 2500 倍触顶即停盘。',
-      dev: '免费转请求统一传 sku: "free"（换新 order_id），响应中 free_spin.active=true 期间 balance 不变，直到 remaining_spins=0 合并派发 total_win；capped=true 时末轮不做消除动画。',
+      title: '免费旋转、无限追加 Retrigger 与封顶（gemfall / cruise）',
+      designer: 'gemfall 终盘 ≥3 颗 🌟S 送 10/12/14/16 次免费转（免费内阶梯翻倍 2/4/6/10 且可无限追加 +10~16 次）；cruise 终盘 ≥4 颗夺宝送 8/10/12 次且单转 2500× 封顶。免费转不扣本金，全部打完一次性入账！',
+      dev: '免费转请求统一传 sku: "free"（换新 order_id），响应中 free_spin.active=true 期间 balance 不变，直到 remaining_spins=0 合并派发 total_win；gemfall 额外带 initial_spins 与 extra_spins。',
     },
     {
       step: 6,
@@ -114,8 +114,8 @@
     {
       term: 'order_id（幂等单号 vs 服务端父单号）',
       cat: '程序员必看',
-      plain: '下单时客户端自己编一个不重复的单号防手抖重扣；服务端落库后会在前面加前缀（R=voyage，C=cruise）形成正式单号。',
-      example: '请求传 "sp-001" → 响应回 "R1-sp-001"；后面查 /api/bet/detail 必须传带前缀的 "R1-sp-001"，传短单号会 404！',
+      plain: '下单时客户端自己编一个不重复的单号防手抖重扣；服务端落库后会在前面加前缀（R=voyage，C=cruise，G=gemfall）形成正式单号。',
+      example: '请求传 "sp-001" → gemfall 响应回 "G1-sp-001"；后面查 /api/bet/detail 必须传带前缀的 "G1-sp-001"，传短单号会 404！',
       field: 'spin.req.order_id / spin.data.order_id',
     },
     {
@@ -175,10 +175,31 @@
       field: 'data.capped / rules.max_win_multiplier',
     },
     {
+      term: '镀金宝石原地转夺宝（transforms · gemfall 专属）',
+      cat: '策划/程序',
+      plain: '宝石狂潮第 2、3、4 列的普通宝石会随机带流光金框（A_GOLD~H_GOLD）。它参与中奖后「不会炸掉消失」，而是原地褪去金框变成 🌟 夺宝 (S)，紧接着随重力一起往下掉！',
+      example: '接口里这颗格子出现在 cascades[].transforms（from:"A_GOLD", to:"S"），绝不会出现在 removed 里！',
+      field: 'symbols[].gold / cascades[].transforms',
+    },
+    {
+      term: '单格 WILD 排他择高（wild_assignments · gemfall 专属）',
+      cat: '策划/程序',
+      plain: '宝石狂潮里同一颗 🌈 百搭 W 在同一轮只能帮「1 种」普通宝石连线（不能一鱼多吃）！系统会自动挑总赔付最高的那种宝石绑定（平局选字母序更小的 A<B<...<H），其余没用到这颗 W 的自然 3 连照常独立发奖。',
+      example: 'cascades[].wild_assignments 会明确写出 [{"cell":{"row":0,"col":1},"as":"B"}]，前端照着播连线特效即可。',
+      field: 'rules.wild_win_policy / cascades[].wild_assignments',
+    },
+    {
+      term: '双倍率阶梯与免费无限追加（Retrigger · gemfall 专属）',
+      cat: '策划必看',
+      plain: '宝石狂潮主游戏连消倍率为 [×1, ×2, ×3, ×5]，进免费局直接翻倍为 [×2, ×4, ×6, ×10]；且免费局内某转停盘再次凑齐 3/4/5/6+ 颗 🌟S，会继续追加 +10/+12/+14/+16 次免费转，次数累加无上限！',
+      example: 'free_spin 对象里 initial_spins=10, extra_spins=10, total_spins=20，即使在剩余最后 1 转压哨触发也会无缝续命不提前结单。',
+      field: 'rules.free_ladder / free_spin.initial_spins / free_spin.extra_spins',
+    },
+    {
       term: '/spin 与 /bet/detail 快照字段差异',
       cat: '程序员必看',
-      plain: '⚠️ 新人最容易踩的坑！/spin 返回的 win 和 wins[].pay 是「已折算好的金额字符串」（如 "6.00"）；而 /api/bet/detail 快照里存的是「原始整数分值」（需按档位再折算）！',
-      example: '不要把两者的 TypeScript/Go 结构体直接混用；本工具的 JSON 树会在快照 pay 旁自动弹出黄色警告注释！',
+      plain: '⚠️ 新人最容易踩的坑！/spin 返回的 win 和 wins[].pay 全是两位小数金额字符串；而 /api/bet/detail 快照里 voyage 存整数 coins、cruise 存万分位整数、gemfall 存含倍率取整后的金额字符串 + pay_coins 整数！',
+      example: '不要把不同游戏的快照结构体硬套同一类型；本工具的 JSON 树会在快照 pay 旁自动弹出黄色警告注释！',
       field: 'spin.cascades[].wins[].pay vs snapshot.spin.cascades[].wins[].pay',
     },
     {
@@ -317,11 +338,19 @@
     if (path.endsWith('/spin')) {
       const cascades = d?.spin?.cascades?.length || 0;
       const isFree = d?.mode === 'free';
+      const tfCount = (d?.spin?.cascades || []).reduce((acc, c) => acc + ((c.transforms || []).length), 0);
+      const waCount = (d?.spin?.cascades || []).reduce((acc, c) => acc + ((c.wild_assignments || []).length), 0);
+      const extraTag = [
+        tfCount > 0 ? `✨ 镀金转夺宝 ${tfCount} 格` : '',
+        waCount > 0 ? `🌈 WILD 排他绑定 ${waCount} 格` : '',
+        d?.capped ? '🔥 触发封顶停盘' : '',
+        d?.free_spins_awarded ? (isFree ? `🔄 Retrigger 追加 +${d.free_spins_awarded} 次免费转` : `🎉 触发赠送 ${d.free_spins_awarded} 次免费转`) : '',
+      ].filter(Boolean).join(' · ');
       return {
         tone: 'ok',
         title: `${isFree ? '🎁 免费旋转' : '🎰 下注旋转'}开奖完成（父单号 ${d?.order_id || '-'}）`,
-        plain: `使用档位 ${d?.sku || reqBody?.sku || '-'}，发生 ${cascades} 轮连消，本转赢 ${d?.win || '0.00'} ${d?.currency || ''}，当前余额 ${d?.balance || '--'}${d?.capped ? '（🔥 触发 2500× 封顶停盘）' : ''}${d?.free_spins_awarded ? `（🎉 赠送 ${d.free_spins_awarded} 次免费转）` : ''}。`,
-        action: '👉 程序员重点看 data.spin.cascades[]（逐轮消除/下落/补位轨迹），点「📘 字段含义速查」看每个字段定义。',
+        plain: `使用档位 ${d?.sku || reqBody?.sku || '-'}，发生 ${cascades} 轮连消，本转赢 ${d?.win || '0.00'} ${d?.currency || ''}，当前余额 ${d?.balance || '--'}${extraTag ? `（${extraTag}）` : ''}。`,
+        action: '👉 程序员重点看 data.spin.cascades[]（逐轮 wins / wild_assignments / transforms / removed / moves / placed），点「📘 字段含义速查」看每个字段定义。',
       };
     }
     if (path.endsWith('/leave')) {
