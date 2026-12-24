@@ -301,6 +301,38 @@
             </div>
           </div>
 
+          <!-- 💰 可视化 SKU 下注筹码控制台（完全读取 /enter 的 data.sku[] 动态渲染） -->
+          <div id="sku-studio" class="sku-studio">
+            <div class="sku-studio-bar">
+              <div class="sku-stepper">
+                <button type="button" id="btn-sku-min" class="btn btn-ghost btn-sm" title="切到最小可用下注档位">最小</button>
+                <button type="button" id="btn-sku-prev" class="btn btn-secondary btn-sm sku-step-btn" title="降低一档下注">−</button>
+                <div class="sku-current-pill">
+                  <div class="sku-current-top">
+                    <span class="sku-current-label">当前下注总注</span>
+                    <strong id="sku-current-total" class="sku-current-total">--</strong>
+                  </div>
+                  <div id="sku-current-spec" class="sku-current-spec">请先进入游戏加载 /enter 档位</div>
+                </div>
+                <button type="button" id="btn-sku-next" class="btn btn-secondary btn-sm sku-step-btn" title="提高一档下注">+</button>
+                <button type="button" id="btn-sku-default" class="btn btn-ghost btn-sm" title="恢复 /enter 推荐的 default 默认档位">默认</button>
+                <button type="button" id="btn-sku-max" class="btn btn-ghost btn-sm" title="切到最大可用下注档位">最大</button>
+              </div>
+              <div class="sku-studio-right">
+                <div class="custom-oid-box" title="留空自动生成唯一 order_id；手动填写可用于复现指定单号或测试幂等/409冲突">
+                  <label for="inp-custom-oid">自定义 order_id</label>
+                  <input id="inp-custom-oid" type="text" placeholder="留空自动生成" maxlength="40" />
+                </div>
+                <button type="button" id="btn-toggle-sku-drawer" class="btn btn-warn btn-sm">🎛 展开全部 SKU 矩阵</button>
+              </div>
+            </div>
+
+            <!-- 展开后的 SKU 多维筹码矩阵（mode × bet_size × bet_level + 全量档位网格） -->
+            <div id="sku-matrix-panel" class="sku-matrix-panel hidden">
+              <div id="sku-matrix-body"></div>
+            </div>
+          </div>
+
           <!-- 离线模式剧本快捷按钮（给策划/测试 1 秒演示特殊场景） -->
           <div id="scenario-bar" class="scenario-bar">
             <span class="scenario-title">🎬 离线演示剧本（点一下预设下一转结果，方便给非程序员演示规则）：</span>
@@ -383,6 +415,18 @@
               <button id="btn-step-next" class="btn btn-ghost btn-sm" disabled>▶ 下一轮</button>
               <button id="btn-step-final" class="btn btn-ghost btn-sm" disabled>⏭ 终盘</button>
               <button id="btn-step-play" class="btn btn-secondary btn-sm" disabled>▶ 自动回放</button>
+              <label class="speed-inline-label" title="调节主盘面消除回放与自动连转的播放速度（超慢到极快 7 档）">
+                <span>速度</span>
+                <select id="sel-playback-speed" class="select-sm speed-select" aria-label="主盘面播放速度">
+                  <option value="0.25x">🐢 超慢 0.25×</option>
+                  <option value="0.5x">🐌 极慢 0.5×</option>
+                  <option value="0.75x">慢速 0.75×</option>
+                  <option value="1x" selected>正常 1×</option>
+                  <option value="1.5x">较快 1.5×</option>
+                  <option value="2x">⚡ 快速 2×</option>
+                  <option value="3x">🚀 极快 3×</option>
+                </select>
+              </label>
               <button id="btn-open-motion" class="btn btn-sm cr-motion-btn" disabled title="打开 4 拍消除/留洞/移位/补位真实过程动图">🎬 4拍过程动图</button>
               <button id="btn-open-ways" class="btn btn-warn btn-sm" disabled title="查看每列命中位置、全部组成路径（点击路径高亮盘面）与逐步奖金验算">🔍 逐路路径拆解</button>
             </div>
@@ -397,6 +441,26 @@
           </div>
           <div id="plain-explain-body" class="explain-body">
             <p class="muted">开奖后，这里会用「小学算术」一步步拆解：中了什么图标、连了几列、怎么算出路数和奖金、余额怎么变化的。</p>
+          </div>
+        </div>
+
+        <!-- 📊 /enter 与 /spin 全部接口参数可视化面板（零遗漏呈现每一个返回参数） -->
+        <div class="card params-studio-card" id="params-studio-card">
+          <div class="card-title-row">
+            <div>
+              <h3>🎛 /enter 与 /spin 全部参数实时可视化（无需翻 JSON）</h3>
+              <p class="muted small" style="margin:2px 0 0;">直接把两个核心接口下发的每个配置、符号清单、下注规格、状态与消除轨迹都画成界面</p>
+            </div>
+            <div class="view-switcher" role="tablist" aria-label="接口全参数视图切换">
+              <button type="button" class="seg-btn params-tab active" data-ptab="enter">📥 /enter 全量配置与符号</button>
+              <button type="button" class="seg-btn params-tab" data-ptab="spin">📤 /spin 本转全量参数与轨迹</button>
+            </div>
+          </div>
+          <div id="params-enter-pane" class="params-pane">
+            <div class="empty-cell">进入游戏后，这里会自动可视化呈现 /enter 返回的布局、规则、全部符号墙与重连状态。</div>
+          </div>
+          <div id="params-spin-pane" class="params-pane hidden">
+            <div class="empty-cell">点击「▶ 旋转 Spin」后，这里会自动可视化呈现本次 /spin 的全部请求入参、顶层返回字段、免费局 9 项进度与逐轮消除/移位/补位精确坐标。</div>
           </div>
         </div>
 

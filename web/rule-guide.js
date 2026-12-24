@@ -2,8 +2,16 @@
   'use strict';
 
   // 1:1 移植自 dplay-admin-webapp/src/pages/Games/RuleGuide/ (ruleGuideData.ts + GameRuleGuide.tsx)
-  const PHASE_DURATION_MS = 1650;
   const PHASES_PER_SCENE = 4;
+  const GUIDE_SPEED_OPTIONS = [
+    { key: '0.25x', label: '🐢 超慢 0.25×', ms: 6600 },
+    { key: '0.5x', label: '🐌 极慢 0.5×', ms: 3300 },
+    { key: '0.75x', label: '慢速 0.75×', ms: 2200 },
+    { key: '1x', label: '正常 1×', ms: 1650 },
+    { key: '1.5x', label: '较快 1.5×', ms: 1100 },
+    { key: '2x', label: '⚡ 快速 2×', ms: 825 },
+    { key: '3x', label: '🚀 极快 3×', ms: 550 },
+  ];
 
   const RULE_GUIDE_GAMES = {
     cruise: {
@@ -693,16 +701,24 @@
     }
   }
 
-  // 在任意容器中挂载交互式动态玩法指南（自动清理定时器）
+  // 在任意容器中挂载交互式动态玩法指南（自动清理定时器，支持快慢 7 档实时调速）
   function mountRuleGuide(container, initialGameCodeOrId) {
+    const savedSpeed = (() => {
+      try { return localStorage.getItem('dplay-mock-speed') || '1x'; } catch { return '1x'; }
+    })();
     const state = {
       gameId: resolveRuleGuideGameId(initialGameCodeOrId),
       sceneIdx: 0,
       phase: 0,
       playing: true,
+      speedKey: GUIDE_SPEED_OPTIONS.some((o) => o.key === savedSpeed) ? savedSpeed : '1x',
       timer: null,
       destroyed: false,
     };
+
+    function currentMs() {
+      return (GUIDE_SPEED_OPTIONS.find((o) => o.key === state.speedKey) || GUIDE_SPEED_OPTIONS[3]).ms;
+    }
 
     function clearTimer() {
       if (state.timer) {
@@ -721,7 +737,7 @@
         state.sceneIdx = next.sceneIdx;
         state.phase = next.phase;
         render();
-      }, PHASE_DURATION_MS);
+      }, currentMs());
     }
 
     function render() {
@@ -765,6 +781,12 @@
                 <div class="rg-ctrl-group">
                   <button type="button" class="rg-ctrl-btn" data-rg-action="toggle">${state.playing ? '⏸ 暂停' : '▶ 继续播放'}</button>
                   <button type="button" class="rg-ctrl-btn" data-rg-action="replay">↻ 重播本幕</button>
+                  <label class="rm-speed-label">
+                    <span>速度</span>
+                    <select class="rm-speed-select" data-rg-speed aria-label="玩法动图播放速度">
+                      ${GUIDE_SPEED_OPTIONS.map((opt) => `<option value="${opt.key}"${opt.key === state.speedKey ? ' selected' : ''}>${esc(opt.label)}</option>`).join('')}
+                    </select>
+                  </label>
                 </div>
                 <div class="rg-dots">
                   ${captions.map((_, pIdx) => `<button type="button" aria-label="切换到步骤 ${pIdx + 1}" class="rg-dot${pIdx === state.phase ? ' active' : ''}" data-rg-phase="${pIdx}"></button>`).join('')}
@@ -817,6 +839,11 @@
       });
       container.querySelector('[data-rg-action="replay"]')?.addEventListener('click', () => {
         state.phase = 0;
+        render();
+      });
+      container.querySelector('[data-rg-speed]')?.addEventListener('change', (e) => {
+        state.speedKey = e.target.value;
+        try { localStorage.setItem('dplay-mock-speed', state.speedKey); } catch { /* ignore */ }
         render();
       });
       container.querySelector('[data-rg-action="prev"]')?.addEventListener('click', () => {

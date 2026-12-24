@@ -83,13 +83,17 @@
     lastRequestSku: '',
     lastServerOrderId: '',
     lastSpinData: null,
+    lastSpinRequestBody: null,
     lastPrevBalance: null,
     paytablesByGame: {},
+    skuDrawerOpen: false,
+    activeParamsTab: 'enter',
 
     // 消除步进回放状态：frames = [{ label, top, mid, winCells, winTopCells, placedCells, placedTopCols, cascade, isFinal, isCapped }]
     frames: [],
     frameIndex: 0,
     playTimer: null,
+    playbackSpeed: localStorage.getItem('dplay-mock-speed') || '1x',
     autoSpinRemaining: 0,
 
     // 抓包日志
@@ -612,7 +616,10 @@
     }
     state.freeSpin = d.free_spin && d.free_spin.active ? d.free_spin : null;
     renderSkuSelect(d.sku || []);
+    renderSkuStudio();
     renderFreeSpinBanner();
+    renderEnterParamsPane();
+    setParamsTab('enter');
 
     const initBoard = state.freeSpin?.last_board || d.initial_board;
     state.frames = [{
@@ -669,8 +676,10 @@
 
     const isFree = !!(state.freeSpin && state.freeSpin.active);
     const skuCode = customSku || (isFree ? 'free' : $('sel-sku').value);
-    const orderId = customOrderId || genOrderId(isFree ? 'fs' : 'sp');
+    const manualOid = ($('inp-custom-oid')?.value || '').trim();
+    const orderId = customOrderId || manualOid || genOrderId(isFree ? 'fs' : 'sp');
     const body = customBody || { order_id: orderId, sku: skuCode };
+    state.lastSpinRequestBody = { ...body };
 
     const prevBalance = state.account ? state.account.balance : null;
     const betDisplay = isFree ? '0.00 (免费)' : (getSelectedSkuObj()?.total || '--');
@@ -702,6 +711,9 @@
 
     renderAccount();
     renderFreeSpinBanner();
+    renderSkuStudio();
+    renderSpinParamsPane();
+    setParamsTab('spin');
     $('val-last-order').textContent = d.order_id;
     $('kpi-bet').textContent = betDisplay;
     $('kpi-win').textContent = d.win;
@@ -852,6 +864,381 @@
     } else {
       sel.disabled = false;
     }
+    renderSkuStudio();
+  }
+
+  // ------------------------------------------------------------------
+  // 💰 可视化 SKU 下注筹码台（100% 读取 /enter 下发的 sku[] 动态生成）
+  // ------------------------------------------------------------------
+  function getEnabledSkusSorted() {
+    const skus = (state.enterData?.sku || []).filter((s) => s.enabled !== false);
+    return skus.slice().sort((a, b) => parseMinor(a.total) - parseMinor(b.total));
+  }
+
+  function selectSkuCode(skuCode) {
+    if (!skuCode || state.freeSpin?.active) return;
+    const sel = $('sel-sku');
+    if (sel) sel.value = skuCode;
+    const obj = getSelectedSkuObj();
+    if ($('kpi-bet')) $('kpi-bet').textContent = obj?.total || '--';
+    renderSkuStudio();
+  }
+
+  function renderSkuStudio() {
+    const skus = state.enterData?.sku || [];
+    const cur = getSelectedSkuObj() || skus[0] || null;
+    const locked = Boolean(state.freeSpin?.active);
+    const curCurrency = state.account?.currency || '';
+
+    const totalEl = $('sku-current-total');
+    const specEl = $('sku-current-spec');
+    if (totalEl && specEl) {
+      if (!cur) {
+        totalEl.textContent = '--';
+        specEl.textContent = '请先进入游戏加载 /enter 下注规格';
+      } else if (locked) {
+        totalEl.textContent = `0.00 ${curCurrency} (免费)`;
+        specEl.textContent = `🔒 免费局锁定原档 ${state.freeSpin.sku}（总注 ${cur.total} · 请求自动传 sku="free"）`;
+      } else {
+        const sp = cur.spec || {};
+        totalEl.textContent = `${cur.total} ${curCurrency}`;
+        specEl.textContent = `大小 ${sp.bet_size} × 倍数 ${sp.bet_level} × 基础 ${sp.base} · ${cur.sku}${cur.default ? ' ★默认' : ''}`;
+      }
+    }
+
+    const enabledSorted = getEnabledSkusSorted();
+    const curIdx = cur ? enabledSorted.findIndex((s) => s.sku === cur.sku) : -1;
+    if ($('btn-sku-min')) $('btn-sku-min').disabled = locked || enabledSorted.length === 0 || curIdx <= 0;
+    if ($('btn-sku-prev')) $('btn-sku-prev').disabled = locked || curIdx <= 0;
+    if ($('btn-sku-next')) $('btn-sku-next').disabled = locked || curIdx < 0 || curIdx >= enabledSorted.length - 1;
+    if ($('btn-sku-max')) $('btn-sku-max').disabled = locked || enabledSorted.length === 0 || curIdx >= enabledSorted.length - 1;
+    if ($('btn-sku-default')) $('btn-sku-default').disabled = locked || enabledSorted.length === 0;
+
+    const toggleBtn = $('btn-toggle-sku-drawer');
+    if (toggleBtn) {
+      toggleBtn.textContent = state.skuDrawerOpen
+        ? `🔼 收起 SKU 矩阵（共 ${skus.length} 档）`
+        : `🎛 展开全部 SKU 矩阵（共 ${skus.length} 档）`;
+    }
+    const panel = $('sku-matrix-panel');
+    if (panel) panel.classList.toggle('hidden', !state.skuDrawerOpen);
+
+    const body = $('sku-matrix-body');
+    if (!body || !state.skuDrawerOpen) return;
+    if (!skus.length) {
+      body.innerHTML = '<div class="empty-cell">当前未加载 /enter 的 sku[] 规格列表</div>';
+      return;
+    }
+
+    const activeMode = cur?.mode || skus[0].mode || 'normal';
+    const modes = Array.from(new Set(skus.map((s) => s.mode || 'normal')));
+    const modeSkus = skus.filter((s) => (s.mode || 'normal') === activeMode);
+    const sizes = Array.from(new Set(modeSkus.map((s) => String(s.spec?.bet_size ?? '')))).filter(Boolean)
+      .sort((a, b) => parseMinor(a) - parseMinor(b));
+    const levels = Array.from(new Set(modeSkus.map((s) => Number(s.spec?.bet_level ?? 0)))).filter((n) => n > 0)
+      .sort((a, b) => a - b);
+    const baseVal = cur?.spec?.base ?? modeSkus[0]?.spec?.base ?? 1;
+    const curSize = String(cur?.spec?.bet_size ?? '');
+    const curLevel = Number(cur?.spec?.bet_level ?? 0);
+
+    body.innerHTML = `
+      ${locked ? '<div class="explain-box warn" style="margin-bottom:10px;">🔒 当前处于免费旋转进行中：档位已锁定为触发时的规格，禁止换档（/spin 请求统一传 <code>sku: "free"</code>）。</div>' : ''}
+      <div class="sku-dim-row">
+        <span class="sku-dim-label">玩法模式 (mode)</span>
+        ${modes.map((m) => `<button type="button" class="sku-chip${m === activeMode ? ' active' : ''}" data-sku-mode="${escHtml(m)}" ${locked ? 'disabled' : ''}>${escHtml(m)}${m === 'normal' ? ' · 普通转' : (m === 'buyFeature' ? ' · 买免费' : '')}</button>`).join('')}
+        <span class="pill" style="margin-left:auto;">基础注数 base = ${escHtml(baseVal)}</span>
+      </div>
+      <div class="sku-dim-row">
+        <span class="sku-dim-label">投注大小 (bet_size)</span>
+        ${sizes.map((sz) => `<button type="button" class="sku-chip${sz === curSize ? ' active' : ''}" data-sku-size="${escHtml(sz)}" ${locked ? 'disabled' : ''}>${escHtml(sz)}</button>`).join('')}
+      </div>
+      <div class="sku-dim-row">
+        <span class="sku-dim-label">投注倍数 (bet_level)</span>
+        ${levels.map((lv) => `<button type="button" class="sku-chip${lv === curLevel ? ' active' : ''}" data-sku-level="${lv}" ${locked ? 'disabled' : ''}>${lv} 倍</button>`).join('')}
+      </div>
+      <div class="small muted" style="margin-top:4px;">
+        👇 以下是 <code>/enter</code> 下发的全部 <strong>${modeSkus.length}</strong> 档 SKU（点击任意筹码卡片立即选中，已下架 <code>enabled:false</code> 会自动置灰禁用）：
+      </div>
+      <div class="sku-grid">
+        ${modeSkus.map((s) => {
+          const sp = s.spec || {};
+          const isSel = cur && s.sku === cur.sku;
+          const isOff = s.enabled === false;
+          return `<button type="button" class="sku-card-btn${isSel ? ' active' : ''}" data-sku-pick="${escHtml(s.sku)}" ${locked || isOff ? 'disabled' : ''}>
+            <div class="sku-card-head">
+              <span class="sku-card-total">${escHtml(s.total)}</span>
+              ${s.default ? '<span class="pill pill-gold" style="font-size:9.5px;padding:0 5px;">默认</span>' : ''}
+              ${isOff ? '<span class="pill pill-red" style="font-size:9.5px;padding:0 5px;">已下架</span>' : ''}
+            </div>
+            <div class="sku-card-meta">${escHtml(sp.bet_size)} × ${escHtml(sp.bet_level)}倍 × ${escHtml(sp.base)}</div>
+            <div class="sku-card-code">${escHtml(s.sku)}</div>
+          </button>`;
+        }).join('')}
+      </div>`;
+  }
+
+  // ------------------------------------------------------------------
+  // 🎛 /enter 与 /spin 全部接口参数可视化渲染（不漏掉任何一个字段）
+  // ------------------------------------------------------------------
+  function setParamsTab(tab) {
+    state.activeParamsTab = tab === 'spin' ? 'spin' : 'enter';
+    document.querySelectorAll('.params-tab').forEach((b) => {
+      b.classList.toggle('active', b.dataset.ptab === state.activeParamsTab);
+    });
+    $('params-enter-pane')?.classList.toggle('hidden', state.activeParamsTab !== 'enter');
+    $('params-spin-pane')?.classList.toggle('hidden', state.activeParamsTab !== 'spin');
+  }
+
+  function kvTile(label, field, value, cls = '') {
+    return `<div class="ps-kv">
+      <div class="ps-k"><span>${escHtml(label)}</span><code>${escHtml(field)}</code></div>
+      <div class="ps-v ${cls}">${escHtml(value)}</div>
+    </div>`;
+  }
+
+  function renderEnterParamsPane() {
+    const pane = $('params-enter-pane');
+    if (!pane) return;
+    const d = state.enterData;
+    if (!d) {
+      pane.innerHTML = '<div class="empty-cell">进入游戏后，这里会自动展示 /enter 返回的全部配置、规则、符号墙与重连现场。</div>';
+      return;
+    }
+    const layout = d.layout || {};
+    const rules = d.rules || {};
+    const symbols = d.symbols || [];
+    const skus = d.sku || [];
+    const enabledCount = skus.filter((s) => s.enabled !== false).length;
+    const defaultSku = skus.find((s) => s.default)?.sku || skus[0]?.sku || '--';
+    const ptKeys = new Set(Object.keys(rules.paytable || {}));
+    const kindMap = { normal: '普通赔付', wild: '百搭替代', scatter: '夺宝触发', special: '特殊符号' };
+
+    let fsHtml = '';
+    if (d.free_spin) {
+      const fs = d.free_spin;
+      fsHtml = `<div class="ps-section" style="border-color:#f59e0b;">
+        <div class="ps-section-title">
+          <span>🎁 断线重连恢复现场（enter.data.free_spin）</span>
+          <span class="pill pill-gold">active = ${String(fs.active)}</span>
+        </div>
+        <div class="ps-kv-grid">
+          ${kvTile('所属父单号', 'order_id', fs.order_id || '--', 'highlight')}
+          ${kvTile('锁定档位', 'sku', fs.sku || '--')}
+          ${kvTile('总免费次数', 'total_spins', String(fs.total_spins ?? '--'))}
+          ${kvTile('已完成次数', 'completed_spins', String(fs.completed_spins ?? '--'))}
+          ${kvTile('剩余次数', 'remaining_spins', String(fs.remaining_spins ?? '--'), 'highlight')}
+          ${kvTile('主转暂存奖金', 'base_win', fs.base_win || '0.00', 'ok')}
+          ${kvTile('免费累计奖金', 'free_win', fs.free_win || '0.00', 'ok')}
+          ${kvTile('预计合并派奖', 'total_win', fs.total_win || '0.00', 'highlight')}
+          ${kvTile('恢复停轴盘面', 'last_board', fs.last_board ? '已下发（见上方盘面）' : '无')}
+        </div>
+      </div>`;
+    }
+
+    pane.innerHTML = `
+      <div class="ps-section">
+        <div class="ps-section-title">
+          <span>1. 游戏档案与版本标识（enter.data 基础字段）</span>
+          <span class="pill pill-green">GET /api/game/${escHtml(d.game_code)}/enter</span>
+        </div>
+        <div class="ps-kv-grid">
+          ${kvTile('游戏唯一编码', 'game_code', d.game_code || '--', 'highlight')}
+          ${kvTile('游戏展示名', 'game_name', d.game_name || '--')}
+          ${kvTile('玩法大类', 'game_type', d.game_type || '--')}
+          ${kvTile('开奖配置版本', 'config_version', d.config_version || '--')}
+          ${kvTile('规则与赔付版本', 'rules_version', d.rules_version || '--')}
+        </div>
+      </div>
+
+      <div class="ps-section">
+        <div class="ps-section-title">
+          <span>2. 盘面几何布局与核心规则参数（layout & rules & sku 统计）</span>
+          <button type="button" class="btn btn-ghost btn-sm" data-ps-open-pt>📊 查看动态赔付表</button>
+        </div>
+        <div class="ps-kv-grid">
+          ${kvTile('主盘行数', 'layout.rows', String(layout.rows ?? '--'))}
+          ${kvTile('主盘列数', 'layout.cols', String(layout.cols ?? '--'))}
+          ${kvTile('顶部横轴', 'layout.top_board', layout.top_board ? `起始列 ${layout.top_board.first_col} · 长度 ${layout.top_board.length}` : '无顶轴（纯主盘）')}
+          ${kvTile('判奖方式', 'rules.evaluator', rules.evaluator || '--')}
+          ${kvTile('起奖连续列数', 'rules.min_match', `${rules.min_match ?? 3} 列起奖`)}
+          ${kvTile('理论最大路数', 'rules.max_ways', `${rules.max_ways ?? '--'} 路`, 'highlight')}
+          ${kvTile('连消倍数阶梯', 'rules.ladder', JSON.stringify(rules.ladder || [1]))}
+          ${kvTile('单转封顶倍数', 'rules.max_win_multiplier', rules.max_win_multiplier ? `${rules.max_win_multiplier}× 总注` : '无封顶')}
+          ${kvTile('赔付表缩放分母', 'rules.paytable_scale', rules.paytable_scale ? `${rules.paytable_scale}（万分位）` : '1（基础分 coins）')}
+          ${kvTile('下注规格数量', 'sku.length', `共 ${skus.length} 档（开放 ${enabledCount} 档）`)}
+          ${kvTile('默认推荐档位', 'sku[default]', defaultSku, 'ok')}
+          ${kvTile('初始盘面', 'initial_board', d.initial_board?.top_board ? 'top_board(6) + mid_board(4×6)' : 'mid_board(4×6)')}
+        </div>
+      </div>
+
+      <div class="ps-section">
+        <div class="ps-section-title">
+          <span>3. 全量符号元数据清单（enter.data.symbols[] · 共 ${symbols.length} 个）</span>
+          <span class="muted small">服务端仅发 id + kind，中文名与图标由客户端本地映射</span>
+        </div>
+        <div class="ps-sym-wall">
+          ${symbols.map((s) => {
+            const hasPay = ptKeys.has(s.id);
+            return `<div class="ps-sym-tile ${symClass(s.id)}">
+              <span class="ps-sym-icon">${escHtml(symIcon(s.id))}</span>
+              <span class="ps-sym-name">${escHtml(symLabel(s.id))}</span>
+              <span class="ps-sym-id">${escHtml(s.id)}</span>
+              <span class="ps-sym-kind">${escHtml(s.kind)} · ${escHtml(kindMap[s.kind] || s.kind)}${hasPay ? '' : '（无赔付表）'}</span>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+      ${fsHtml}`;
+
+    pane.querySelector('[data-ps-open-pt]')?.addEventListener('click', openPaytableModal);
+  }
+
+  function renderSpinParamsPane() {
+    const pane = $('params-spin-pane');
+    if (!pane) return;
+    const d = state.lastSpinData;
+    if (!d) {
+      pane.innerHTML = '<div class="empty-cell">点击「▶ 旋转 Spin」后，这里会自动展示本次 /spin 的全部请求参数、顶层返回字段与逐轮轨迹明细。</div>';
+      return;
+    }
+    const req = state.lastSpinRequestBody || {};
+    const cascades = d.spin?.cascades || [];
+
+    const fmtCell = (c) => `(${c.row},${c.col})`;
+    const fmtMove = (m) => `(${m.from.row},${m.from.col})→(${m.to.row},${m.to.col})`;
+    const fmtPlaced = (p) => `(${p.cell.row},${p.cell.col})=${symLabel(p.symbol)}[${p.symbol}]`;
+
+    let fsHtml = '';
+    if (d.free_spin) {
+      const fs = d.free_spin;
+      fsHtml = `<div class="ps-section" style="border-color:#f59e0b;">
+        <div class="ps-section-title">
+          <span>3. 免费旋转进度全字段（spin.data.free_spin）</span>
+          <span class="pill ${fs.active ? 'pill-gold' : 'pill-green'}">${fs.active ? '进行中 active=true' : '已结单派奖 active=false'}</span>
+        </div>
+        <div class="ps-kv-grid">
+          ${kvTile('运行状态', 'active', String(fs.active), fs.active ? 'highlight' : 'ok')}
+          ${kvTile('所属父单号', 'order_id', fs.order_id || '--')}
+          ${kvTile('锁定档位', 'sku', fs.sku || '--')}
+          ${kvTile('免费总次数', 'total_spins', String(fs.total_spins))}
+          ${kvTile('已完成次数', 'completed_spins', String(fs.completed_spins))}
+          ${kvTile('剩余次数', 'remaining_spins', String(fs.remaining_spins), 'highlight')}
+          ${kvTile('主转奖金', 'base_win', fs.base_win, 'ok')}
+          ${kvTile('免费累计', 'free_win', fs.free_win, 'ok')}
+          ${kvTile('合并总奖金', 'total_win', fs.total_win, 'highlight')}
+        </div>
+      </div>`;
+    }
+
+    pane.innerHTML = `
+      <div class="ps-section">
+        <div class="ps-section-title">
+          <span>1. 本次 /spin 实际请求参数（Request Body）</span>
+          <span class="pill">POST /api/game/${escHtml(d.game_code)}/spin</span>
+        </div>
+        <div class="ps-kv-grid">
+          ${kvTile('客户端幂等单号', 'req.order_id', req.order_id || state.lastClientOrderId || '--')}
+          ${kvTile('实传下注规格', 'req.sku', req.sku || state.lastRequestSku || '--', (req.sku === 'free') ? 'highlight' : '')}
+        </div>
+      </div>
+
+      <div class="ps-section">
+        <div class="ps-section-title">
+          <span>2. /spin 顶层全部返回参数（Response data）</span>
+          <div class="btn-group">
+            <button type="button" class="btn btn-ghost btn-sm" data-ps-copy-oid="${escHtml(d.order_id)}">📋 复制父单号</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-ps-open-detail="${escHtml(d.order_id)}">🔍 查 /api/bet/detail 回放</button>
+          </div>
+        </div>
+        <div class="ps-kv-grid">
+          ${kvTile('游戏编码', 'game_code', d.game_code || '--')}
+          ${kvTile('服务端落库父单号', 'order_id', d.order_id || '--', 'highlight')}
+          ${kvTile('本转模式', 'mode', d.mode || '（省略 · 单转即结）')}
+          ${kvTile('父单内序号', 'seq', d.seq !== undefined ? String(d.seq) : '（省略 · 单转）')}
+          ${kvTile('币种', 'currency', d.currency || '--')}
+          ${kvTile('实际执行/锁定 SKU', 'sku', d.sku || '--')}
+          ${kvTile('本转总奖金', 'win', `${d.win} ${d.currency || ''}`, parseMinor(d.win) > 0 ? 'highlight' : '')}
+          ${kvTile('结算后余额', 'balance', `${d.balance} ${d.currency || ''}`, 'ok')}
+          ${kvTile('触发 2500× 封顶', 'capped', d.capped ? 'true（🔥 封顶停盘）' : 'false（未触顶）', d.capped ? 'warn' : '')}
+          ${kvTile('终盘夺宝个数', 'scatters', d.scatters !== undefined ? `${d.scatters} 个 🌟` : '0（未出现）')}
+          ${kvTile('赠送免费次数', 'free_spins_awarded', d.free_spins_awarded ? `${d.free_spins_awarded} 次 🎁` : '0（未触发）', d.free_spins_awarded ? 'highlight' : '')}
+          ${kvTile('连消总轮数', 'spin.cascades.length', `${cascades.length} 轮`)}
+        </div>
+      </div>
+
+      ${fsHtml}
+
+      <div class="ps-section">
+        <div class="ps-section-title">
+          <span>${d.free_spin ? '4' : '3'}. 逐轮消除动画全量轨迹参数（spin.initial → cascades[${cascades.length}] → final）</span>
+          <span class="muted small">点击「定位到本轮」可联动上方盘面</span>
+        </div>
+        ${cascades.length === 0
+          ? '<div class="empty-cell">本转 0 轮消除（spin.cascades = []，终盘与初盘一致）</div>'
+          : cascades.map((c, idx) => `
+            <div class="ps-cascade-card">
+              <div class="ps-cascade-head">
+                <strong>第 ${idx + 1} 轮 · <code>index=${c.index}</code> · <code>multiplier=×${c.multiplier}</code> · <span class="win-text">win=${escHtml(c.win)}</span></strong>
+                <div class="btn-group">
+                  <button type="button" class="btn btn-ghost btn-sm" data-ps-jump-frame="${idx + 1}">🎯 定位到第 ${idx + 1} 轮盘面</button>
+                  <button type="button" class="btn btn-sm cr-motion-btn" data-ps-motion-idx="${idx}">🎬 4拍动图</button>
+                  <button type="button" class="btn btn-warn btn-sm" data-ps-ways-idx="${idx}">🔍 逐路拆解</button>
+                </div>
+              </div>
+              <div class="ps-trace-box" style="margin-bottom:6px;">
+                <b>中奖明细 wins[${(c.wins || []).length}]：</b>
+                ${(c.wins || []).map((w) => `<div>• <b>${escHtml(symIcon(w.symbol))} ${escHtml(symLabel(w.symbol))} (${escHtml(w.symbol)})</b>：count=${w.count}连 · ways=${w.ways}路 · col_counts=[${(w.col_counts || []).join(',')}] · odds=${w.odds} · pay_coins=${w.pay_coins} · <b>pay=${escHtml(w.pay)}</b> · cells=[${(w.cells || []).map(fmtCell).join(' ')}]${(w.top_cells || []).length ? ` · top_cells=[${w.top_cells.join(',')}]` : ''}</div>`).join('')}
+              </div>
+              <div class="ps-trace-grid">
+                <div class="ps-trace-box">
+                  <b>消除 removed (${(c.removed || []).length}) / top_removed (${(c.top_removed || []).length})：</b><br/>
+                  主盘：${(c.removed || []).map(fmtCell).join(' ') || '[]'}<br/>
+                  顶轴：[${(c.top_removed || []).join(', ')}]
+                </div>
+                <div class="ps-trace-box">
+                  <b>移位 moves (${(c.moves || []).length}) / top_moves (${(c.top_moves || []).length})：</b><br/>
+                  主盘：${(c.moves || []).map(fmtMove).join(' ; ') || '[]'}<br/>
+                  顶轴：${(c.top_moves || []).map((m) => `${m.from}→${m.to}`).join(', ') || '[]'}
+                </div>
+                <div class="ps-trace-box">
+                  <b>补位 placed (${(c.placed || []).length}) / top_placed (${(c.top_placed || []).length})：</b><br/>
+                  主盘：${(c.placed || []).map(fmtPlaced).join(' ; ') || '[]'}<br/>
+                  顶轴：${(c.top_placed || []).map((p) => `col${p.col}=${symLabel(p.symbol)}[${p.symbol}]`).join(', ') || '[]'}
+                </div>
+              </div>
+            </div>`).join('')}
+      </div>`;
+
+    pane.querySelector('[data-ps-copy-oid]')?.addEventListener('click', (e) => {
+      const oid = e.currentTarget.dataset.psCopyOid;
+      if (window.DPlayJsonInspector) window.DPlayJsonInspector.copyText(oid, `📋 已复制父单号：${oid}`);
+    });
+    pane.querySelector('[data-ps-open-detail]')?.addEventListener('click', (e) => {
+      openOrderDetail(e.currentTarget.dataset.psOpenDetail, false);
+    });
+    pane.querySelectorAll('[data-ps-jump-frame]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        stopPlayback();
+        const fi = Number(btn.dataset.psJumpFrame);
+        if (fi >= 0 && fi < state.frames.length) {
+          state.frameIndex = fi;
+          renderCurrentFrame();
+          $('mid-board-grid')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
+    });
+    pane.querySelectorAll('[data-ps-motion-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rp = window.DPlayReplayStudio?.buildReplayFromLiveSpin(state.lastSpinData, state.enterData, state.lastPrevBalance);
+        if (rp) window.DPlayReplayStudio.openRoundMotionModal(rp, Number(btn.dataset.psMotionIdx));
+      });
+    });
+    pane.querySelectorAll('[data-ps-ways-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rp = window.DPlayReplayStudio?.buildReplayFromLiveSpin(state.lastSpinData, state.enterData, state.lastPrevBalance);
+        if (rp) window.DPlayReplayStudio.openWinExplainModal(rp, Number(btn.dataset.psWaysIdx));
+      });
+    });
   }
 
   function renderAccount() {
@@ -1328,20 +1715,42 @@
   }
 
   // ------------------------------------------------------------------
-  // 消除步进动画 & 自动连转
+  // 消除步进动画 & 自动连转（支持 0.25× 超慢 ~ 3× 极快 7 档实时变速）
   // ------------------------------------------------------------------
+  const PLAYBACK_SPEED_MS = {
+    '0.25x': 3400,
+    '0.5x': 1700,
+    '0.75x': 1130,
+    '1x': 850,
+    '1.5x': 560,
+    '2x': 420,
+    '3x': 280,
+  };
+
+  function playbackStepMs() {
+    return PLAYBACK_SPEED_MS[state.playbackSpeed] || PLAYBACK_SPEED_MS['1x'];
+  }
+
+  function updatePlayButtonLabel() {
+    const btn = $('btn-step-play');
+    if (btn) btn.textContent = state.playTimer ? '⏸ 暂停回放' : '▶ 自动回放';
+  }
+
   function stopPlayback() {
     if (state.playTimer) {
       clearInterval(state.playTimer);
       state.playTimer = null;
     }
+    updatePlayButtonLabel();
   }
 
-  function startPlayback() {
+  function startPlayback(fromBeginning = true) {
     stopPlayback();
     if (state.frames.length <= 1) return;
-    state.frameIndex = 0;
-    renderCurrentFrame();
+    if (fromBeginning || state.frameIndex >= state.frames.length - 1) {
+      state.frameIndex = 0;
+      renderCurrentFrame();
+    }
     state.playTimer = setInterval(() => {
       if (state.frameIndex < state.frames.length - 1) {
         state.frameIndex += 1;
@@ -1349,7 +1758,8 @@
       } else {
         stopPlayback();
       }
-    }, 850);
+    }, playbackStepMs());
+    updatePlayButtonLabel();
   }
 
   function stopAutoSpin() {
@@ -1366,7 +1776,8 @@
       state.autoSpinRemaining -= 1;
       const res = await doSpin();
       if (!res || res.status !== 200 || res.resBody?.code !== 'ok') break;
-      await new Promise((r) => setTimeout(r, 450));
+      const waitMs = Math.max(220, Math.round(playbackStepMs() * 0.6));
+      await new Promise((r) => setTimeout(r, waitMs));
     }
     stopAutoSpin();
   }
@@ -1776,6 +2187,78 @@
     $('sel-game').addEventListener('change', (e) => enterGame(e.target.value));
     $('sel-sku').addEventListener('change', () => {
       $('kpi-bet').textContent = getSelectedSkuObj()?.total || '--';
+      renderSkuStudio();
+    });
+
+    // 可视化 SKU 筹码控制台交互
+    $('btn-toggle-sku-drawer')?.addEventListener('click', () => {
+      state.skuDrawerOpen = !state.skuDrawerOpen;
+      renderSkuStudio();
+    });
+    $('btn-sku-min')?.addEventListener('click', () => {
+      const list = getEnabledSkusSorted();
+      if (list.length) selectSkuCode(list[0].sku);
+    });
+    $('btn-sku-max')?.addEventListener('click', () => {
+      const list = getEnabledSkusSorted();
+      if (list.length) selectSkuCode(list[list.length - 1].sku);
+    });
+    $('btn-sku-default')?.addEventListener('click', () => {
+      const skus = state.enterData?.sku || [];
+      const def = skus.find((s) => s.default && s.enabled !== false) || getEnabledSkusSorted()[0];
+      if (def) selectSkuCode(def.sku);
+    });
+    $('btn-sku-prev')?.addEventListener('click', () => {
+      const list = getEnabledSkusSorted();
+      const cur = getSelectedSkuObj();
+      const idx = cur ? list.findIndex((s) => s.sku === cur.sku) : -1;
+      if (idx > 0) selectSkuCode(list[idx - 1].sku);
+    });
+    $('btn-sku-next')?.addEventListener('click', () => {
+      const list = getEnabledSkusSorted();
+      const cur = getSelectedSkuObj();
+      const idx = cur ? list.findIndex((s) => s.sku === cur.sku) : -1;
+      if (idx >= 0 && idx < list.length - 1) selectSkuCode(list[idx + 1].sku);
+    });
+    $('sku-matrix-body')?.addEventListener('click', (e) => {
+      const skus = state.enterData?.sku || [];
+      const cur = getSelectedSkuObj() || skus[0];
+      const pickBtn = e.target.closest('[data-sku-pick]');
+      if (pickBtn) {
+        selectSkuCode(pickBtn.dataset.skuPick);
+        return;
+      }
+      const modeBtn = e.target.closest('[data-sku-mode]');
+      if (modeBtn) {
+        const m = modeBtn.dataset.skuMode;
+        const hit = skus.find((s) => (s.mode || 'normal') === m && s.enabled !== false);
+        if (hit) selectSkuCode(hit.sku);
+        return;
+      }
+      const sizeBtn = e.target.closest('[data-sku-size]');
+      if (sizeBtn && cur) {
+        const sz = sizeBtn.dataset.skuSize;
+        const lv = Number(cur.spec?.bet_level ?? 1);
+        const mode = cur.mode || 'normal';
+        const exact = skus.find((s) => (s.mode || 'normal') === mode && String(s.spec?.bet_size) === sz && Number(s.spec?.bet_level) === lv && s.enabled !== false)
+          || skus.find((s) => (s.mode || 'normal') === mode && String(s.spec?.bet_size) === sz && s.enabled !== false);
+        if (exact) selectSkuCode(exact.sku);
+        return;
+      }
+      const lvBtn = e.target.closest('[data-sku-level]');
+      if (lvBtn && cur) {
+        const lv = Number(lvBtn.dataset.skuLevel);
+        const sz = String(cur.spec?.bet_size ?? '');
+        const mode = cur.mode || 'normal';
+        const exact = skus.find((s) => (s.mode || 'normal') === mode && String(s.spec?.bet_size) === sz && Number(s.spec?.bet_level) === lv && s.enabled !== false)
+          || skus.find((s) => (s.mode || 'normal') === mode && Number(s.spec?.bet_level) === lv && s.enabled !== false);
+        if (exact) selectSkuCode(exact.sku);
+      }
+    });
+
+    // /enter 与 /spin 全参数面板切换
+    document.querySelectorAll('.params-tab').forEach((btn) => {
+      btn.addEventListener('click', () => setParamsTab(btn.dataset.ptab));
     });
     $('btn-enter').addEventListener('click', () => enterGame($('sel-game').value));
     $('btn-paytable').addEventListener('click', openPaytableModal);
@@ -1800,7 +2283,20 @@
     $('btn-step-prev').addEventListener('click', () => { stopPlayback(); if (state.frameIndex > 0) { state.frameIndex -= 1; renderCurrentFrame(); } });
     $('btn-step-next').addEventListener('click', () => { stopPlayback(); if (state.frameIndex < state.frames.length - 1) { state.frameIndex += 1; renderCurrentFrame(); } });
     $('btn-step-final').addEventListener('click', () => { stopPlayback(); state.frameIndex = state.frames.length - 1; renderCurrentFrame(); });
-    $('btn-step-play').addEventListener('click', startPlayback);
+    $('btn-step-play').addEventListener('click', () => {
+      if (state.playTimer) stopPlayback();
+      else startPlayback(true);
+    });
+    const speedSel = $('sel-playback-speed');
+    if (speedSel) {
+      if (PLAYBACK_SPEED_MS[state.playbackSpeed]) speedSel.value = state.playbackSpeed;
+      speedSel.addEventListener('change', (e) => {
+        state.playbackSpeed = e.target.value;
+        localStorage.setItem('dplay-mock-speed', state.playbackSpeed);
+        if (state.playTimer) startPlayback(false);
+        showToast(`⏱ 播放速度已切换为 ${speedSel.options[speedSel.selectedIndex]?.text || state.playbackSpeed}`);
+      });
+    }
     $('btn-open-motion')?.addEventListener('click', openCurrentSpinMotion);
     $('btn-open-ways')?.addEventListener('click', openCurrentSpinWays);
 

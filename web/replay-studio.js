@@ -8,10 +8,13 @@
   const COLLAPSED_WAYS_COUNT = 12;
 
   const MOTION_SPEED_OPTIONS = [
-    { key: '0.5x', label: '极慢 0.5×', ms: 2900 },
+    { key: '0.25x', label: '🐢 超慢 0.25×', ms: 5800 },
+    { key: '0.5x', label: '🐌 极慢 0.5×', ms: 2900 },
     { key: '0.75x', label: '慢速 0.75×', ms: 1950 },
     { key: '1x', label: '正常 1×', ms: 1450 },
-    { key: '2x', label: '快速 2×', ms: 720 },
+    { key: '1.5x', label: '较快 1.5×', ms: 970 },
+    { key: '2x', label: '⚡ 快速 2×', ms: 720 },
+    { key: '3x', label: '🚀 极快 3×', ms: 480 },
   ];
 
   const CASCADE_SYMBOLS = {
@@ -991,11 +994,14 @@
   function openRoundMotionModal(replay, initialRoundIdx = 0) {
     if (!replay || !replay.rounds.length) return;
     const totalRounds = replay.rounds.length;
+    const savedSpeed = (() => {
+      try { return localStorage.getItem('dplay-mock-speed') || '1x'; } catch { return '1x'; }
+    })();
     const state = {
       roundIdx: Math.max(0, Math.min(initialRoundIdx, totalRounds - 1)),
       beatIdx: 0,
       playing: true,
-      speedKey: '1x',
+      speedKey: MOTION_SPEED_OPTIONS.some((o) => o.key === savedSpeed) ? savedSpeed : '1x',
       timer: null,
       destroyed: false,
     };
@@ -1014,7 +1020,7 @@
         }
 
         function currentMs() {
-          return (MOTION_SPEED_OPTIONS.find((o) => o.key === state.speedKey) || MOTION_SPEED_OPTIONS[2]).ms;
+          return (MOTION_SPEED_OPTIONS.find((o) => o.key === state.speedKey) || MOTION_SPEED_OPTIONS[3]).ms;
         }
 
         function scheduleNext(framesLen) {
@@ -1153,6 +1159,7 @@
           });
           bodyEl.querySelector('[data-rm-speed]')?.addEventListener('change', (e) => {
             state.speedKey = e.target.value;
+            try { localStorage.setItem('dplay-mock-speed', state.speedKey); } catch { /* ignore */ }
             render();
           });
 
