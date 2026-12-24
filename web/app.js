@@ -792,40 +792,56 @@
     $('kpi-win').textContent = d.win;
     $('kpi-cascades').textContent = String((d.spin?.cascades || []).length);
 
-    // 推演每一步盘面帧（initial -> cascade 0..k-1 -> final）
-    state.frames = buildReplayFrames(d);
-    state.frameIndex = state.frames.length > 1 ? 1 : 0; // 若有中奖默认先定格在第 1 轮中奖高亮，一目了然！
+    // 推演每一步分解动画帧（初盘落轴 -> 每轮 ①命中 -> ②消除留洞/镀金转S -> ③重力下落 -> ④顶补掉落 -> 终盘）
+    state.frames = buildReplayFrames(d, { reelEnter: true });
+    state.frameIndex = 0;
     renderCurrentFrame();
     renderPlainSpinExplain(d, betDisplay, prevBalance, res.assertions);
-    if (state.frames.length > 2) {
-      startPlayback();
+    if (state.frames.length > 1) {
+      startPlayback(true);
     }
     loadHistory(true);
     return res;
   }
 
-  function buildReplayFrames(spinReply) {
+  function buildReplayFrames(spinReply, { reelEnter = false } = {}) {
     const spin = spinReply.spin || {};
-    const curTop = spin.initial?.top_board ? [...spin.initial.top_board] : null;
+    let curTop = spin.initial?.top_board ? [...spin.initial.top_board] : null;
     let curMid = (spin.initial?.mid_board || []).map((row) => [...row]);
     const cascades = spin.cascades || [];
+    const totalRounds = cascades.length;
     const frames = [{
-      label: '初盘 (initial)',
+      phase: 'initial',
+      roundNo: 0,
+      totalRounds,
+      reelEnter,
+      label: totalRounds === 0 ? '初盘停轴（未中奖）' : '🎰 初盘落轴 (initial)',
+      stepHint: totalRounds === 0
+        ? '本转最左 3 列未连出相同符号，无消除动作。'
+        : `初盘落定，共触发 ${totalRounds} 轮连续消除，即将开始一步步分解演示…`,
       top: curTop ? [...curTop] : null,
       mid: curMid.map((r) => [...r]),
       winCells: new Set(),
       winTopCells: new Set(),
+      vanishGhosts: new Map(),
+      topVanishGhosts: new Map(),
+      moveDistMap: new Map(),
+      topMoveDistMap: new Map(),
       placedCells: new Set(),
       placedTopCols: new Set(),
       transformedMap: new Map(),
+      flippedCells: new Set(),
       wildAssignMap: new Map(),
+      scatterReadyCells: new Set(),
       cascade: null,
-      isFinal: cascades.length === 0,
+      isFinal: totalRounds === 0,
       isCapped: false,
     }];
 
     for (let i = 0; i < cascades.length; i++) {
       const c = cascades[i];
+      const roundNo = i + 1;
+      const mult = c.multiplier || 1;
       const isLast = i === cascades.length - 1;
       const isCappedRound = !!(spinReply.capped && isLast);
       const winCells = new Set();
@@ -842,87 +858,256 @@
       for (const wa of (c.wild_assignments || [])) {
         if (wa?.cell) wildAssignMap.set(`${wa.cell.row},${wa.cell.col}`, wa.as);
       }
+
+      // 第 ① 拍：命中高亮（标出中奖格、WILD 绑定与待转夺宝的镀金格）
       frames.push({
-        label: isCappedRound ? `第 ${i + 1} 轮（封顶停盘）` : `第 ${i + 1} 轮消除（×${c.multiplier || 1} · 赢 ${c.win}）`,
+        phase: 'hit',
+        roundNo,
+        totalRounds,
+        reelEnter: false,
+        label: isCappedRound
+          ? `第 ${roundNo} 轮 · 封顶停盘保留`
+          : `第 ${roundNo} 轮 · ① 命中高亮（×${mult} · +${c.win}）`,
+        stepHint: isCappedRound
+          ? `🔥 本转累计赢额触及封顶上限，锁定当前盘面不再继续消除。`
+          : `🎯 第 ${roundNo} 轮第 ① 步【命中高亮】：共命中 ${winCells.size + winTopCells.size} 格（倍率 ×${mult}，本轮赢 +${c.win}）${transformedMap.size ? `，其中 ${transformedMap.size} 颗镀金宝石待翻转为夺宝 S` : ''}${wildAssignMap.size ? `，${wildAssignMap.size} 颗百搭 W 排他绑定` : ''}。`,
         top: curTop ? [...curTop] : null,
         mid: curMid.map((r) => [...r]),
         winCells,
         winTopCells,
+        vanishGhosts: new Map(),
+        topVanishGhosts: new Map(),
+        moveDistMap: new Map(),
+        topMoveDistMap: new Map(),
         placedCells: new Set(),
         placedTopCols: new Set(),
         transformedMap,
+        flippedCells: new Set(),
         wildAssignMap,
+        scatterReadyCells: new Set(),
         cascade: c,
         isFinal: isCappedRound,
         isCapped: isCappedRound,
       });
 
-      if (!isCappedRound) {
-        // 先在命中后基准盘面 postHit 上应用镀金原地转 S（transforms），再应用 removed + moves + placed
-        const postHit = curMid.map((r) => [...r]);
-        for (const tf of (c.transforms || [])) {
-          if (tf?.cell && postHit[tf.cell.row]) {
-            postHit[tf.cell.row][tf.cell.col] = tf.to;
+      if (isCappedRound) break;
+
+      // 第 ② 拍：普通/百搭中奖格碎裂留出空洞（removed），镀金中奖格原地 3D 翻转为夺宝 S（transforms）
+      const vanishedMid = curMid.map((r) => [...r]);
+      const vanishGhosts = new Map();
+      for (const rm of (c.removed || [])) {
+        const key = `${rm.row},${rm.col}`;
+        if (vanishedMid[rm.row]?.[rm.col]) {
+          vanishGhosts.set(key, vanishedMid[rm.row][rm.col]);
+          vanishedMid[rm.row][rm.col] = '';
+        }
+      }
+      const flippedCells = new Set();
+      for (const tf of (c.transforms || [])) {
+        if (tf?.cell && vanishedMid[tf.cell.row]) {
+          vanishedMid[tf.cell.row][tf.cell.col] = tf.to;
+          flippedCells.add(`${tf.cell.row},${tf.cell.col}`);
+        }
+      }
+
+      const vanishedTop = curTop ? [...curTop] : null;
+      const topVanishGhosts = new Map();
+      if (vanishedTop) {
+        for (const col of (c.top_removed || [])) {
+          if (vanishedTop[col] && vanishedTop[col] !== '#') {
+            topVanishGhosts.set(col, vanishedTop[col]);
+            vanishedTop[col] = '';
           }
         }
-        const nextMid = postHit.map((r) => [...r]);
-        const removedSet = new Set((c.removed || []).map((x) => `${x.row},${x.col}`));
-        const movedFrom = new Set();
-        const movedToMap = new Map();
-        for (const mv of (c.moves || [])) {
-          movedFrom.add(`${mv.from.row},${mv.from.col}`);
-          movedToMap.set(`${mv.to.row},${mv.to.col}`, postHit[mv.from.row][mv.from.col]);
+      }
+
+      const removedTotal = vanishGhosts.size + topVanishGhosts.size;
+      frames.push({
+        phase: 'vanish',
+        roundNo,
+        totalRounds,
+        reelEnter: false,
+        label: flippedCells.size > 0
+          ? `第 ${roundNo} 轮 · ② 消除留洞 & 镀金转夺宝 (${flippedCells.size}格)`
+          : `第 ${roundNo} 轮 · ② 消除留洞 (${removedTotal}格)`,
+        stepHint: flippedCells.size > 0
+          ? `💥 第 ${roundNo} 轮第 ② 步【消除 & 镀金转S】：普通/百搭中奖格碎裂留出 ${removedTotal} 个空洞；${flippedCells.size} 颗中奖镀金宝石不消除，原地 3D 翻转为 🌟夺宝 S！`
+          : `💥 第 ${roundNo} 轮第 ② 步【消除留洞】：${removedTotal} 个中奖格闪光碎裂消散，盘面留出待填补空洞。`,
+        top: vanishedTop ? [...vanishedTop] : null,
+        mid: vanishedMid.map((r) => [...r]),
+        winCells: new Set(),
+        winTopCells: new Set(),
+        vanishGhosts,
+        topVanishGhosts,
+        moveDistMap: new Map(),
+        topMoveDistMap: new Map(),
+        placedCells: new Set(),
+        placedTopCols: new Set(),
+        transformedMap: new Map(),
+        flippedCells,
+        wildAssignMap: new Map(),
+        scatterReadyCells: new Set(),
+        cascade: c,
+        isFinal: false,
+        isCapped: false,
+      });
+
+      // 第 ③ 拍：存留旧格（含刚翻出的夺宝 S）按真实跨度物理下落（主盘 ↓ / 顶轴 ←），空位集中到顶部/最右
+      const movedMid = vanishedMid.map((r) => [...r]);
+      const moveDistMap = new Map();
+      for (const mv of (c.moves || [])) {
+        if (movedMid[mv.from.row]) movedMid[mv.from.row][mv.from.col] = '';
+      }
+      for (const mv of (c.moves || [])) {
+        if (movedMid[mv.to.row] && vanishedMid[mv.from.row]) {
+          movedMid[mv.to.row][mv.to.col] = vanishedMid[mv.from.row][mv.from.col];
+          moveDistMap.set(`${mv.to.row},${mv.to.col}`, {
+            fromRow: mv.from.row,
+            toRow: mv.to.row,
+            deltaRows: Math.max(1, mv.to.row - mv.from.row),
+          });
         }
-        for (let r = 0; r < nextMid.length; r++) {
-          for (let col = 0; col < nextMid[r].length; col++) {
-            const k = `${r},${col}`;
-            if (movedToMap.has(k)) nextMid[r][col] = movedToMap.get(k);
-            else if (removedSet.has(k) || movedFrom.has(k)) nextMid[r][col] = '';
-          }
+      }
+
+      const movedTop = vanishedTop ? [...vanishedTop] : null;
+      const topMoveDistMap = new Map();
+      if (movedTop && vanishedTop) {
+        for (const mv of (c.top_moves || [])) {
+          movedTop[mv.from] = '';
         }
-        const placedCells = new Set();
-        for (const pl of (c.placed || [])) {
+        for (const mv of (c.top_moves || [])) {
+          movedTop[mv.to] = vanishedTop[mv.from];
+          topMoveDistMap.set(mv.to, {
+            fromCol: mv.from,
+            toCol: mv.to,
+            deltaCols: Math.max(1, mv.from - mv.to),
+          });
+        }
+      }
+
+      const movedTotal = moveDistMap.size + topMoveDistMap.size;
+      frames.push({
+        phase: 'move',
+        roundNo,
+        totalRounds,
+        reelEnter: false,
+        label: movedTotal > 0
+          ? `第 ${roundNo} 轮 · ③ 旧格${flippedCells.size > 0 ? '与新夺宝' : ''}移动下落 (${movedTotal}格)`
+          : `第 ${roundNo} 轮 · ③ 旧格移位 (空洞已在顶部，0格需下落)`,
+        stepHint: movedTotal > 0
+          ? `⬇️ 第 ${roundNo} 轮第 ③ 步【旧格移动下落】：空洞上方的 ${movedTotal} 颗存留符号${flippedCells.size > 0 ? '（含刚翻出的 🌟夺宝 S）' : ''}受重力落到底部压实，空位推至列顶。`
+          : `⬇️ 第 ${roundNo} 轮第 ③ 步【旧格移位检查】：本轮消除的格子本身就在最顶行，下方旧格无需移动，空位已在列顶待补。`,
+        top: movedTop ? [...movedTop] : null,
+        mid: movedMid.map((r) => [...r]),
+        winCells: new Set(),
+        winTopCells: new Set(),
+        vanishGhosts: new Map(),
+        topVanishGhosts: new Map(),
+        moveDistMap,
+        topMoveDistMap,
+        placedCells: new Set(),
+        placedTopCols: new Set(),
+        transformedMap: new Map(),
+        flippedCells: new Set(),
+        wildAssignMap: new Map(),
+        scatterReadyCells: new Set(),
+        cascade: c,
+        isFinal: false,
+        isCapped: false,
+      });
+
+      // 第 ④ 拍：新符号从顶部（及顶轴右侧）滑入补满空洞
+      const nextMid = movedMid.map((r) => [...r]);
+      const placedCells = new Set();
+      for (const pl of (c.placed || [])) {
+        if (nextMid[pl.cell.row]) {
           nextMid[pl.cell.row][pl.cell.col] = pl.symbol;
           placedCells.add(`${pl.cell.row},${pl.cell.col}`);
         }
-        curMid = nextMid;
+      }
+      const nextTop = movedTop ? [...movedTop] : null;
+      const placedTopCols = new Set();
+      if (nextTop) {
+        for (const pl of (c.top_placed || [])) {
+          nextTop[pl.col] = pl.symbol;
+          placedTopCols.add(pl.col);
+        }
+      }
 
-        const placedTopCols = new Set();
-        if (curTop) {
-          const prevTop = [...curTop];
-          const topRem = new Set(c.top_removed || []);
-          const topFrom = new Set();
-          const topTo = new Map();
-          for (const mv of (c.top_moves || [])) {
-            topFrom.add(mv.from);
-            topTo.set(mv.to, prevTop[mv.from]);
-          }
-          for (let col = 1; col <= 4; col++) {
-            if (topTo.has(col)) curTop[col] = topTo.get(col);
-            else if (topRem.has(col) || topFrom.has(col)) curTop[col] = '';
-          }
-          for (const pl of (c.top_placed || [])) {
-            curTop[pl.col] = pl.symbol;
-            placedTopCols.add(pl.col);
+      const placedTotal = placedCells.size + placedTopCols.size;
+      frames.push({
+        phase: 'place',
+        roundNo,
+        totalRounds,
+        reelEnter: false,
+        label: `第 ${roundNo} 轮 · ④ 新格滑入补位 (${placedTotal}格)`,
+        stepHint: isLast
+          ? `✨ 第 ${roundNo} 轮第 ④ 步【新格补位】：列顶坠入 ${placedTotal} 颗新符号补满空位，即将校验终盘是否还有新连线…`
+          : `✨ 第 ${roundNo} 轮第 ④ 步【新格补位】：列顶坠入 ${placedTotal} 颗新符号补满空位 —— 新盘面继续连上第 ${roundNo + 1} 轮！`,
+        top: nextTop ? [...nextTop] : null,
+        mid: nextMid.map((r) => [...r]),
+        winCells: new Set(),
+        winTopCells: new Set(),
+        vanishGhosts: new Map(),
+        topVanishGhosts: new Map(),
+        moveDistMap: new Map(),
+        topMoveDistMap: new Map(),
+        placedCells,
+        placedTopCols,
+        transformedMap: new Map(),
+        flippedCells: new Set(),
+        wildAssignMap: new Map(),
+        scatterReadyCells: new Set(),
+        cascade: c,
+        isFinal: false,
+        isCapped: false,
+      });
+
+      curMid = nextMid;
+      curTop = nextTop;
+
+      if (isLast) {
+        const finalMid = (spin.final?.mid_board || curMid).map((r) => [...r]);
+        const finalTop = spin.final?.top_board ? [...spin.final.top_board] : (curTop ? [...curTop] : null);
+        const scatterReadyCells = new Set();
+        if (Number(spinReply.free_spins_awarded || 0) > 0) {
+          for (let r = 0; r < finalMid.length; r++) {
+            for (let col = 0; col < finalMid[r].length; col++) {
+              if (finalMid[r][col] === 'S' || finalMid[r][col] === 'demo_Scatter') {
+                scatterReadyCells.add(`${r},${col}`);
+              }
+            }
           }
         }
-
-        if (isLast) {
-          frames.push({
-            label: '终盘 (final · 无新中奖)',
-            top: spin.final?.top_board ? [...spin.final.top_board] : (curTop ? [...curTop] : null),
-            mid: (spin.final?.mid_board || curMid).map((r) => [...r]),
-            winCells: new Set(),
-            winTopCells: new Set(),
-            placedCells,
-            placedTopCols,
-            transformedMap: new Map(),
-            wildAssignMap: new Map(),
-            cascade: null,
-            isFinal: true,
-            isCapped: false,
-          });
-        }
+        frames.push({
+          phase: 'final',
+          roundNo: totalRounds,
+          totalRounds,
+          reelEnter: false,
+          label: spinReply.free_spins_awarded
+            ? `🏁 终盘结算 (集齐 ${spinReply.scatters} 颗夺宝 · 送 +${spinReply.free_spins_awarded} 次免费!)`
+            : '🏁 终盘结算 (final · 无新中奖)',
+          stepHint: spinReply.free_spins_awarded
+            ? `🎉 终盘落定：全盘集齐 ${spinReply.scatters} 颗 🌟夺宝 S，奖励 +${spinReply.free_spins_awarded} 次免费旋转！`
+            : `🏁 终盘落定：共完成 ${totalRounds} 轮消除，新盘面无新连线，本转结算完毕（可点上方任一步骤胶囊定格回看）。`,
+          top: finalTop,
+          mid: finalMid,
+          winCells: new Set(),
+          winTopCells: new Set(),
+          vanishGhosts: new Map(),
+          topVanishGhosts: new Map(),
+          moveDistMap: new Map(),
+          topMoveDistMap: new Map(),
+          placedCells: new Set(),
+          placedTopCols: new Set(),
+          transformedMap: new Map(),
+          flippedCells: new Set(),
+          wildAssignMap: new Map(),
+          scatterReadyCells,
+          cascade: null,
+          isFinal: true,
+          isCapped: false,
+        });
       }
     }
     return frames;
@@ -1311,7 +1496,7 @@
               <div class="ps-cascade-head">
                 <strong>第 ${idx + 1} 轮 · <code>index=${c.index}</code> · <code>multiplier=×${c.multiplier}</code> · <span class="win-text">win=${escHtml(c.win)}</span></strong>
                 <div class="btn-group">
-                  <button type="button" class="btn btn-ghost btn-sm" data-ps-jump-frame="${idx + 1}">🎯 定位到第 ${idx + 1} 轮盘面</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-ps-jump-round="${idx}">🎯 定位到第 ${idx + 1} 轮盘面</button>
                   <button type="button" class="btn btn-sm cr-motion-btn" data-ps-motion-idx="${idx}">🎬 ${isGemfallGame(d.game_code) ? '5拍动图' : '4拍动图'}</button>
                   <button type="button" class="btn btn-warn btn-sm" data-ps-ways-idx="${idx}">🔍 逐路拆解</button>
                 </div>
@@ -1358,10 +1543,11 @@
     pane.querySelector('[data-ps-open-detail]')?.addEventListener('click', (e) => {
       openOrderDetail(e.currentTarget.dataset.psOpenDetail, false);
     });
-    pane.querySelectorAll('[data-ps-jump-frame]').forEach((btn) => {
+    pane.querySelectorAll('[data-ps-jump-round]').forEach((btn) => {
       btn.addEventListener('click', () => {
         stopPlayback();
-        const fi = Number(btn.dataset.psJumpFrame);
+        const roundIdx = Number(btn.dataset.psJumpRound);
+        const fi = state.frames.findIndex((f) => f.cascade && f.cascade.index === roundIdx && f.phase === 'hit');
         if (fi >= 0 && fi < state.frames.length) {
           state.frameIndex = fi;
           renderCurrentFrame();
@@ -1579,11 +1765,65 @@
     card.querySelector('[data-close-cell-preview]')?.addEventListener('click', hideCellPreview);
   }
 
+  function renderBoardStepStrip(frame) {
+    const strip = $('board-step-strip');
+    if (!strip) return;
+    const totalRounds = Number(frame?.totalRounds || 0);
+    if (totalRounds <= 0 || state.frames.length <= 1) {
+      strip.classList.add('hidden');
+      return;
+    }
+    strip.classList.remove('hidden');
+
+    const activeRound = frame.roundNo > 0 ? frame.roundNo : 1;
+    const roundChips = [];
+    for (let r = 1; r <= totalRounds; r++) {
+      const hitIdx = state.frames.findIndex((f) => f.roundNo === r && f.phase === 'hit');
+      const mult = hitIdx >= 0 && state.frames[hitIdx].cascade ? state.frames[hitIdx].cascade.multiplier : 1;
+      roundChips.push(
+        `<button type="button" class="bss-round-chip${frame.phase !== 'initial' && frame.phase !== 'final' && activeRound === r ? ' active' : ''}" data-bss-frame="${hitIdx}">第${r}轮 ×${mult}</button>`
+      );
+    }
+
+    const findPhaseIdx = (ph, rn = activeRound) => {
+      if (ph === 'initial') return 0;
+      if (ph === 'final') return state.frames.findIndex((f) => f.phase === 'final');
+      return state.frames.findIndex((f) => f.roundNo === rn && f.phase === ph);
+    };
+
+    const vanishIdx = findPhaseIdx('vanish', activeRound);
+    const hasFlip = vanishIdx >= 0 && (state.frames[vanishIdx]?.flippedCells?.size || 0) > 0;
+    const beatDefs = [
+      { phase: 'initial', idx: 0, text: '🎰 初盘' },
+      { phase: 'hit', idx: findPhaseIdx('hit', activeRound), text: '① 命中高亮' },
+      { phase: 'vanish', idx: vanishIdx, text: hasFlip ? '② 消除 & 镀金转S' : '② 消除留洞' },
+      { phase: 'move', idx: findPhaseIdx('move', activeRound), text: '③ 旧格移动 ↓' },
+      { phase: 'place', idx: findPhaseIdx('place', activeRound), text: '④ 新格补位 ↓' },
+      { phase: 'final', idx: findPhaseIdx('final'), text: '🏁 终盘' },
+    ].filter((b) => b.idx >= 0);
+
+    const beatsHtml = beatDefs.map((b, i) => {
+      const isCur = b.idx === state.frameIndex;
+      const isDone = b.idx < state.frameIndex;
+      const cls = isCur ? ' active' : (isDone ? ' done' : '');
+      const arrow = i > 0 ? '<span class="bss-arrow">→</span>' : '';
+      return `${arrow}<button type="button" class="bss-beat${cls}" data-phase="${b.phase}" data-bss-frame="${b.idx}">${escHtml(b.text)}</button>`;
+    }).join('');
+
+    strip.innerHTML = `
+      <div class="bss-top">
+        <div class="bss-rounds">${roundChips.join('')}</div>
+        <div class="bss-beats">${beatsHtml}</div>
+      </div>
+      <div class="bss-caption">${escHtml(frame.stepHint || frame.label)}</div>`;
+  }
+
   function renderCurrentFrame() {
     const frame = state.frames[state.frameIndex];
     if (!frame) return;
     const gc = state.currentGame;
     renderGemfallLadderBar(frame);
+    renderBoardStepStrip(frame);
 
     const topWrap = $('top-board-wrap');
     const topGrid = $('top-board-grid');
@@ -1593,12 +1833,29 @@
         if (sym === '#') {
           return `<div class="cell cell-placeholder"><span class="cell-coord">T${col}</span><span class="cell-id"># 空位</span></div>`;
         }
+        if (!sym) {
+          const ghostSym = frame.topVanishGhosts?.get(col);
+          const ghostHtml = ghostSym
+            ? `<div class="cell-vanish-ghost ${symClass(ghostSym, gc)}">${renderSymbolVisual(ghostSym, gc)}</div>`
+            : '';
+          return `<div class="cell cell-hole">
+            <span class="cell-coord">T${col}</span>
+            ${ghostHtml}
+            <span class="cell-hole-label">${ghostSym ? '💥 消除空位' : '⬅️ 待补空位'}</span>
+          </div>`;
+        }
         const isWin = frame.winTopCells.has(col);
         const isPlaced = frame.placedTopCols.has(col);
+        const topMv = frame.topMoveDistMap?.get(col);
         const badge = isWin
           ? `<span class="cell-badge ${frame.isCapped ? 'badge-capped' : 'badge-win'}">${frame.isCapped ? '封顶' : '中奖'}</span>`
-          : (isPlaced ? '<span class="cell-badge badge-placed">新</span>' : '');
-        return `<div class="cell ${symClass(sym, gc)} ${isWin ? 'cell-win' : ''} ${isPlaced ? 'cell-top-placed' : ''}" data-cell-sym="${escHtml(sym)}" data-cell-coord="顶轴第${col + 1}列 (T${col})">
+          : (topMv
+            ? `<span class="cell-badge badge-move">← 左移</span>`
+            : (isPlaced ? '<span class="cell-badge badge-placed">新 ←</span>' : ''));
+        const slideStyle = topMv
+          ? `style="--slide-px:${topMv.deltaCols * 116}px;"`
+          : (isPlaced ? 'style="--slide-px:140px;"' : '');
+        return `<div class="cell ${symClass(sym, gc)} ${isWin ? 'cell-win' : ''} ${topMv ? 'cell-top-moving' : ''} ${isPlaced ? 'cell-top-placed' : ''}" ${slideStyle} data-cell-sym="${escHtml(sym)}" data-cell-coord="顶轴第${col + 1}列 (T${col})">
           <span class="cell-coord">T${col}</span>
           ${badge}
           ${renderSymbolVisual(sym, gc)}
@@ -1612,6 +1869,7 @@
 
     const midGrid = $('mid-board-grid');
     const cols = frame.mid[0]?.length || state.enterData?.layout?.cols || 6;
+    const pitchPx = cols === 5 ? 92 : 90;
     midGrid.classList.toggle('grid-5', cols === 5);
     midGrid.classList.toggle('grid-6', cols !== 5);
     const midLabel = $('mid-board-label');
@@ -1621,24 +1879,82 @@
         : '中间主盘面 <code>mid_board[row][col]</code>（4 行 × 6 列 · 点击任意格子看动态赔率 · 消除后往下掉 ↓，顶部补新符号）';
     }
 
+    // 计算每列新补入格的最大行号，以便按真实高度与「底部先着陆、顶部后着陆」延迟下坠
+    const maxPlacedRowByCol = new Map();
+    if (frame.placedCells && frame.placedCells.size > 0) {
+      frame.placedCells.forEach((k) => {
+        const [pr, pc] = k.split(',').map(Number);
+        const prev = maxPlacedRowByCol.get(pc);
+        if (prev === undefined || pr > prev) maxPlacedRowByCol.set(pc, pr);
+      });
+    }
+
     const cellsHtml = [];
     for (let r = 0; r < frame.mid.length; r++) {
       for (let c = 0; c < frame.mid[r].length; c++) {
         const sym = frame.mid[r][c];
-        const meta = resolveSymbolMeta(sym, gc);
         const key = `${r},${c}`;
+        if (!sym) {
+          const ghostSym = frame.vanishGhosts?.get(key);
+          const ghostHtml = ghostSym
+            ? `<div class="cell-vanish-ghost ${symClass(ghostSym, gc)}">${renderSymbolVisual(ghostSym, gc)}<span class="cell-name">${escHtml(symLabel(ghostSym, gc))}</span></div>`
+            : '';
+          cellsHtml.push(`<div class="cell cell-hole">
+            <span class="cell-coord">${r},${c}</span>
+            ${ghostHtml}
+            <span class="cell-hole-label">${ghostSym ? '💥 消除空洞' : '⬆️ 待补空位'}</span>
+          </div>`);
+          continue;
+        }
+        const meta = resolveSymbolMeta(sym, gc);
         const isWin = frame.winCells.has(key);
         const isPlaced = frame.placedCells.has(key);
+        const isFlipped = frame.flippedCells?.has(key);
+        const isScatterReady = frame.scatterReadyCells?.has(key);
+        const mvInfo = frame.moveDistMap?.get(key);
         const tf = frame.transformedMap?.get(key);
         const wildAs = frame.wildAssignMap?.get(key);
-        const badge = isWin
-          ? `<span class="cell-badge ${frame.isCapped ? 'badge-capped' : 'badge-win'}">${frame.isCapped ? '封顶' : (tf ? '转夺宝' : '中奖')}</span>`
-          : (isPlaced ? '<span class="cell-badge badge-placed">新</span>' : '');
+
+        let badge = '';
+        if (isWin) {
+          badge = `<span class="cell-badge ${frame.isCapped ? 'badge-capped' : 'badge-win'}">${frame.isCapped ? '封顶' : (tf ? '待转夺宝' : '中奖')}</span>`;
+        } else if (isFlipped) {
+          badge = '<span class="cell-badge badge-transform">✨转夺宝</span>';
+        } else if (mvInfo) {
+          badge = `<span class="cell-badge badge-move">↓ ${mvInfo.fromRow + 1}→${mvInfo.toRow + 1}行</span>`;
+        } else if (isPlaced) {
+          badge = '<span class="cell-badge badge-placed">新 ↓</span>';
+        }
+
         const subTag = wildAs
           ? `<span class="cell-subtag tag-wild-as">W→${escHtml(wildAs)}</span>`
           : (tf ? `<span class="cell-subtag tag-tf-s">→${escHtml(tf.to)}</span>` : '');
         const goldTag = meta?.gold ? '<span class="gf-gold-tag">✨镀金</span>' : '';
-        cellsHtml.push(`<div class="cell ${symClass(sym, gc)} ${isWin ? 'cell-win' : ''} ${isPlaced ? 'cell-placed' : ''}" data-cell-sym="${escHtml(sym)}" data-cell-coord="第${r + 1}行第${c + 1}列 (${r},${c})">
+
+        const extraCls = [
+          frame.reelEnter ? 'cell-reel-enter' : '',
+          isWin ? 'cell-win' : '',
+          isFlipped ? 'cell-transform-flip' : '',
+          mvInfo ? 'cell-moving' : '',
+          isPlaced ? 'cell-placed' : '',
+          isScatterReady ? 'cell-scatter-ready' : '',
+        ].filter(Boolean).join(' ');
+
+        const styleVars = [];
+        if (frame.reelEnter) {
+          styleVars.push(`--reel-delay:${c * 42 + r * 16}ms`);
+        }
+        if (mvInfo) {
+          styleVars.push(`--drop-px:-${mvInfo.deltaRows * pitchPx}px`);
+        } else if (isPlaced) {
+          const maxPr = maxPlacedRowByCol.get(c) ?? r;
+          const dropRows = maxPr + 1.35;
+          const delayMs = Math.max(0, (maxPr - r) * 48);
+          styleVars.push(`--drop-px:-${Math.round(dropRows * pitchPx)}px`, `--drop-delay:${delayMs}ms`);
+        }
+        const styleAttr = styleVars.length ? `style="${styleVars.join(';')};"` : '';
+
+        cellsHtml.push(`<div class="cell ${symClass(sym, gc)} ${extraCls}" ${styleAttr} data-cell-sym="${escHtml(sym)}" data-cell-coord="第${r + 1}行第${c + 1}列 (${r},${c})">
           <span class="cell-coord">${r},${c}</span>
           ${badge}
           ${subTag}
@@ -2067,18 +2383,25 @@
   // ------------------------------------------------------------------
   // 消除步进动画 & 自动连转（支持 0.25× 超慢 ~ 3× 极快 7 档实时变速）
   // ------------------------------------------------------------------
+  // 7 档播放倍速比例（1x 下每步约 0.76s = 0.48s 物理动画 + 0.28s 落稳停顿，一步接一步清晰分明）
   const PLAYBACK_SPEED_MS = {
-    '0.25x': 3400,
-    '0.5x': 1700,
-    '0.75x': 1130,
-    '1x': 850,
-    '1.5x': 560,
-    '2x': 420,
-    '3x': 280,
+    '0.25x': 2600,
+    '0.5x': 1420,
+    '0.75x': 980,
+    '1x': 760,
+    '1.5x': 510,
+    '2x': 380,
+    '3x': 250,
   };
 
-  function playbackStepMs() {
-    return PLAYBACK_SPEED_MS[state.playbackSpeed] || PLAYBACK_SPEED_MS['1x'];
+  function playbackStepMs(phase = '') {
+    const base = PLAYBACK_SPEED_MS[state.playbackSpeed] || PLAYBACK_SPEED_MS['1x'];
+    if (phase === 'initial') return Math.round(base * 0.68);
+    if (phase === 'hit') return Math.round(base * 1.08);
+    if (phase === 'vanish') return Math.round(base * 1.0);
+    if (phase === 'move') return Math.round(base * 0.96);
+    if (phase === 'place') return Math.round(base * 1.06);
+    return base;
   }
 
   function updatePlayButtonLabel() {
@@ -2086,12 +2409,26 @@
     if (btn) btn.textContent = state.playTimer ? '⏸ 暂停回放' : '▶ 自动回放';
   }
 
+  function resolvePlaybackWaiters() {
+    if (Array.isArray(state._playbackResolvers) && state._playbackResolvers.length) {
+      const list = state._playbackResolvers.splice(0);
+      list.forEach((fn) => fn());
+    }
+  }
+
+  function waitForPlaybackDone() {
+    if (!state.playTimer) return Promise.resolve();
+    if (!state._playbackResolvers) state._playbackResolvers = [];
+    return new Promise((resolve) => state._playbackResolvers.push(resolve));
+  }
+
   function stopPlayback() {
     if (state.playTimer) {
-      clearInterval(state.playTimer);
+      clearTimeout(state.playTimer);
       state.playTimer = null;
     }
     updatePlayButtonLabel();
+    resolvePlaybackWaiters();
   }
 
   function startPlayback(fromBeginning = true) {
@@ -2101,14 +2438,23 @@
       state.frameIndex = 0;
       renderCurrentFrame();
     }
-    state.playTimer = setInterval(() => {
-      if (state.frameIndex < state.frames.length - 1) {
-        state.frameIndex += 1;
-        renderCurrentFrame();
-      } else {
-        stopPlayback();
-      }
-    }, playbackStepMs());
+    const scheduleTick = () => {
+      const curPhase = state.frames[state.frameIndex]?.phase || '';
+      state.playTimer = setTimeout(() => {
+        if (state.frameIndex < state.frames.length - 1) {
+          state.frameIndex += 1;
+          renderCurrentFrame();
+          if (state.frameIndex < state.frames.length - 1) {
+            scheduleTick();
+          } else {
+            stopPlayback();
+          }
+        } else {
+          stopPlayback();
+        }
+      }, playbackStepMs(curPhase));
+    };
+    scheduleTick();
     updatePlayButtonLabel();
   }
 
@@ -2145,6 +2491,9 @@
       const d = res.resBody.data;
       syncSpinButtonLabel();
 
+      // 等本转的消除→下落→补位分解动画完整播完再进下一转，不腰斩动画
+      await waitForPlaybackDone();
+
       // 策划 4.2 -> 7 止盈 (>=) / 止损 (<=) 压线精确检查（仅在非进行中免费局检查余额止损，单次赢分随时可触发止盈）
       if (stopWinMinor !== null && parseMinor(d.win) >= stopWinMinor) {
         showToast(`🎯 已达单次赢分止盈阈值（赢 ${d.win} >= ${formatMinor(stopWinMinor)}），自动停止连转`);
@@ -2154,7 +2503,7 @@
         showToast(`🛡 已达余额止损阈值（余额 ${d.balance} <= ${formatMinor(stopBalMinor)}），自动停止连转`);
         break;
       }
-      if (!state.autoSpinActive || (state.autoSpinRemaining <= 0 && !(state.freeSpin && state.free_spin?.active) && !state.freeSpin?.active)) {
+      if (!state.autoSpinActive || (state.autoSpinRemaining <= 0 && !state.freeSpin?.active)) {
         break;
       }
       const waitMs = Math.max(220, Math.round(playbackStepMs() * 0.6));
@@ -2848,12 +3197,26 @@
       }
     });
 
+    // 点击主盘面一步步分解动作进度灯带上的任意轮次或步骤胶囊，直接定格重播该步物理动画
+    $('board-step-strip')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-bss-frame]');
+      if (!btn) return;
+      const fi = Number(btn.dataset.bssFrame);
+      if (!Number.isNaN(fi) && fi >= 0 && fi < state.frames.length) {
+        stopPlayback();
+        state.frameIndex = fi;
+        renderCurrentFrame();
+      }
+    });
+
     // 弹窗关闭
     $('modal-close').addEventListener('click', () => $('modal-backdrop').classList.add('hidden'));
     $('modal-backdrop').addEventListener('click', (e) => {
       if (e.target === $('modal-backdrop')) $('modal-backdrop').classList.add('hidden');
     });
   }
+
+  window.__dplayBuildReplayFrames = buildReplayFrames;
 
   async function init() {
     applyTheme(state.theme);

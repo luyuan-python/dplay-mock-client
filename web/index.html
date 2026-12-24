@@ -392,6 +392,9 @@
           <div id="gemfall-ladder-bar" class="gf-ladder-bar hidden" aria-label="连消倍率阶梯"></div>
           <div id="win-tier-banner" class="gf-win-tier hidden" aria-live="polite"></div>
 
+          <!-- 实时一步步分解动作进度灯带（① 命中 → ② 消除留洞/转S → ③ 旧格移动↓ → ④ 新格补位↓，支持点击任意步骤定格重播） -->
+          <div id="board-step-strip" class="board-step-strip hidden" aria-live="polite"></div>
+
           <!-- 盘面舞台（对齐 dplay-admin-webapp 深蓝金边视觉舞台） -->
           <div class="board-stage">
             <!-- 顶部横轴（voyage 专属，与主盘面 col 1..4 精准对齐） -->
@@ -428,11 +431,11 @@
             </div>
 
             <div class="replay-controls" id="replay-controls">
-              <span class="muted">消除过程回放：</span>
+              <span class="muted">分解回放：</span>
               <button id="btn-step-init" class="btn btn-ghost btn-sm" disabled>⏮ 初盘</button>
-              <button id="btn-step-prev" class="btn btn-ghost btn-sm" disabled>◀ 上一轮</button>
+              <button id="btn-step-prev" class="btn btn-ghost btn-sm" disabled>◀ 上一拍</button>
               <span id="step-indicator" class="step-badge">初始盘面</span>
-              <button id="btn-step-next" class="btn btn-ghost btn-sm" disabled>▶ 下一轮</button>
+              <button id="btn-step-next" class="btn btn-ghost btn-sm" disabled>▶ 下一拍</button>
               <button id="btn-step-final" class="btn btn-ghost btn-sm" disabled>⏭ 终盘</button>
               <button id="btn-step-play" class="btn btn-secondary btn-sm" disabled>▶ 自动回放</button>
               <label class="speed-inline-label" title="调节主盘面消除回放与自动连转的播放速度（超慢到极快 7 档）">

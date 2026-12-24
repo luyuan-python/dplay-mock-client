@@ -349,26 +349,45 @@ if (cruiseFrames.length !== 4) throw new Error('expected 4 beats for cruise, got
 if (rg.RULE_GUIDE_GAMES.gemfall.scenes.length !== 5) throw new Error('expected 5 rule guide scenes for gemfall');
 if (!ji.lookupFieldMeaning('transforms', 'data.spin.cascades[0].transforms')) throw new Error('missing transforms doc');
 if (!ji.lookupFieldMeaning('wild_assignments', 'data.spin.cascades[0].wild_assignments')) throw new Error('missing wild_assignments doc');
+
+// 3) 校验主盘面 buildReplayFrames 一步步分解帧：initial -> hit -> vanish -> move -> place -> final
+if (typeof window.__dplayBuildReplayFrames !== 'function') throw new Error('missing __dplayBuildReplayFrames');
+var liveFrames = window.__dplayBuildReplayFrames({
+  free_spins_awarded: 0,
+  scatters: 2,
+  capped: false,
+  spin: detail.snapshot.spin,
+}, { reelEnter: true });
+var phases = liveFrames.map(function(f) { return f.phase; }).join(',');
+if (phases !== 'initial,hit,vanish,move,place,final') throw new Error('unexpected main board phases: ' + phases);
+if (!liveFrames[0].reelEnter) throw new Error('initial frame should enable reelEnter');
+if (liveFrames[1].winCells.size !== 3) throw new Error('hit frame winCells mismatch');
+if (liveFrames[2].vanishGhosts.size !== 3 || !liveFrames[2].flippedCells.has('0,1')) throw new Error('vanish frame holes/flip mismatch');
+if (liveFrames[2].mid[0][0] !== '' || liveFrames[2].mid[0][1] !== 'S') throw new Error('vanish board state mismatch');
+if (!liveFrames[3].moveDistMap.has('1,1') || liveFrames[3].mid[1][1] !== 'S' || liveFrames[3].mid[0][1] !== '') throw new Error('move frame drop S mismatch');
+if (liveFrames[4].placedCells.size !== 3 || liveFrames[4].mid[0][1] !== 'E') throw new Error('place frame refill mismatch');
 """
         import tempfile
         with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
             tf_path = tf.name
             tf.write(
                 "var window = this;\n"
-                "var document = { addEventListener:function(){}, getElementById:function(){return null;}, "
+                "var document = { addEventListener:function(){}, getElementById:function(){return {addEventListener:function(){},classList:{add:function(){},remove:function(){},toggle:function(){}},style:{},innerHTML:'',textContent:'',value:''};}, "
                 "querySelectorAll:function(){return [];}, createElement:function(){return {style:{},appendChild:function(){},querySelector:function(){return null;},querySelectorAll:function(){return [];},addEventListener:function(){}};} , body:{dataset:{},appendChild:function(){}} };\n"
                 "var localStorage = { getItem:function(){return null;}, setItem:function(){} };\n"
                 "var navigator = {};\n"
+                "var location = { search:'', pathname:'/gemfall' };\n"
+                "window.location = location;\n"
+                "var fetch = function(){ return Promise.resolve({ json: function(){ return Promise.resolve({}); }, text: function(){ return Promise.resolve('{}'); }, headers: { get: function(){ return ''; } }, status: 200 }); };\n"
                 "var setTimeout = this.setTimeout || function(){return 1;};\n"
                 "var clearTimeout = this.clearTimeout || function(){};\n"
             )
             for jf in js_files:
                 with open(os.path.join(web_dir, jf), encoding="utf-8") as fp:
                     src = fp.read()
-                # 先对所有 5 个文件（含 app.js）做严格语法编译检查
+                # 先对所有 5 个文件（含 app.js）做严格语法编译检查并加载执行
                 tf.write(f"new Function({json.dumps(src)});\n")
-                if jf != "app.js":
-                    tf.write(src + "\n")
+                tf.write(src + "\n")
             tf.write(shared_assert_js + "\n")
             tf.write("if (typeof console !== 'undefined' && console.log) console.log('JS_PROBE_OK'); else print('JS_PROBE_OK');\n")
 

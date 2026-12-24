@@ -2649,3 +2649,229 @@ input:focus, select:focus { border-color: #f59e0b; box-shadow: 0 0 0 3px rgba(24
   background: rgba(180, 83, 9, 0.32);
   border-color: #fde047;
 }
+
+
+/* =====================================================================
+   🎬 主盘面 & 5 拍弹窗：真实物理消除碎裂、按跨度重力下落与顶部滑入补位动效
+   ===================================================================== */
+.board-stage {
+  overflow: hidden;
+}
+.board-stage .mid-grid .cell {
+  height: 82px;
+  min-height: 82px;
+}
+
+/* 初盘滚轴按列依次落盘 */
+.cell-reel-enter {
+  animation: cellReelDrop 0.36s cubic-bezier(0.2, 0.9, 0.3, 1.04) both;
+  animation-delay: var(--reel-delay, 0ms);
+}
+@keyframes cellReelDrop {
+  0% { transform: translateY(-48px); opacity: 0.15; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+
+/* 第 ② 拍：普通/百搭中奖格碎裂消散并露出深海虚线空洞 */
+.cell-hole {
+  background: radial-gradient(circle at 50% 50%, rgba(14, 116, 144, 0.28), rgba(15, 23, 42, 0.72)) !important;
+  border: 1.5px dashed rgba(56, 189, 248, 0.58) !important;
+  box-shadow: inset 0 0 14px rgba(14, 165, 233, 0.2) !important;
+  color: #7dd3fc !important;
+}
+.cell-hole-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #7dd3fc;
+  opacity: 0.88;
+  letter-spacing: 0.3px;
+}
+.cell-vanish-ghost {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 3;
+  animation: cellBurstVanish 0.48s cubic-bezier(0.36, 0, 0.66, -0.1) forwards;
+}
+@keyframes cellBurstVanish {
+  0% { transform: scale(1); opacity: 1; filter: brightness(1.15); }
+  35% { transform: scale(1.12); opacity: 0.95; filter: brightness(1.65) drop-shadow(0 0 12px #fde047); }
+  100% { transform: scale(0.18) rotate(8deg); opacity: 0; filter: brightness(2); }
+}
+
+/* 第 ② 拍：镀金宝石不消失，原地 3D 翻转为夺宝 S */
+.cell-transform-flip {
+  box-shadow: 0 0 0 2px #fde047, 0 0 20px 4px #ec4899 !important;
+  animation: rgFlipGoldToScatter 0.54s cubic-bezier(0.22, 1, 0.36, 1) both;
+  z-index: 4;
+}
+.badge-transform {
+  background: linear-gradient(135deg, #ec4899, #f59e0b);
+}
+
+/* 第 ③ 拍：存留旧格（含刚转出的 S）按真实行距 --drop-px 物理重力下落 + 轻微落地回弹 */
+.cell-moving {
+  box-shadow: 0 0 0 2px #38bdf8, 0 6px 16px rgba(56, 189, 248, 0.35) !important;
+  animation: cellGravityDrop 0.46s cubic-bezier(0.22, 1.12, 0.36, 1) both;
+  z-index: 3;
+}
+.cell-top-moving {
+  box-shadow: 0 0 0 2px #38bdf8, 0 4px 14px rgba(56, 189, 248, 0.35) !important;
+  animation: cellHorizontalSlide 0.46s cubic-bezier(0.22, 1.08, 0.36, 1) both;
+  z-index: 3;
+}
+.badge-move {
+  background: #0284c7;
+}
+@keyframes cellGravityDrop {
+  0% { transform: translateY(var(--drop-px, -92px)); opacity: 0.72; }
+  78% { transform: translateY(3px); opacity: 1; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+@keyframes cellHorizontalSlide {
+  0% { transform: translateX(var(--slide-px, 110px)); opacity: 0.72; }
+  78% { transform: translateX(-3px); opacity: 1; }
+  100% { transform: translateX(0); opacity: 1; }
+}
+
+/* 第 ④ 拍：新补入符号从盘面顶部金框外按真实距离 --drop-px 与从下到上延迟 --drop-delay 依次坠入 */
+.cell-placed {
+  box-shadow: 0 0 0 2px #34d399, 0 6px 18px rgba(16, 185, 129, 0.35) !important;
+  animation: cellRefillDrop 0.48s cubic-bezier(0.2, 1.1, 0.34, 1) both !important;
+  animation-delay: var(--drop-delay, 0ms) !important;
+  z-index: 4;
+}
+.cell-top-placed {
+  box-shadow: 0 0 0 2px #34d399, 0 4px 14px rgba(16, 185, 129, 0.35) !important;
+  animation: cellHorizontalSlide 0.48s cubic-bezier(0.2, 1.08, 0.34, 1) both !important;
+  animation-delay: var(--drop-delay, 0ms) !important;
+  z-index: 4;
+}
+@keyframes cellRefillDrop {
+  0% { transform: translateY(var(--drop-px, -165px)); opacity: 0.15; }
+  78% { transform: translateY(3px); opacity: 1; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+
+/* 终盘集齐夺宝触发免费局时的星辉脉动 */
+.cell-scatter-ready {
+  box-shadow: 0 0 0 2px #fde047, 0 0 22px 4px #f59e0b !important;
+  animation: scatterCelebrate 0.9s ease-in-out 2;
+  z-index: 3;
+}
+@keyframes scatterCelebrate {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.07); }
+}
+
+/* 5 拍过程动图弹窗同步升级按真实跨度物理下落 */
+.rm-board-inner {
+  overflow: hidden;
+  padding: 4px;
+}
+.rm-hole {
+  position: relative;
+  overflow: hidden;
+}
+.rm-move.rg-anim-drop {
+  animation: cellGravityDrop 0.46s cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+.rm-place.rg-anim-drop {
+  animation: cellRefillDrop 0.48s cubic-bezier(0.2, 1.1, 0.34, 1) both;
+  animation-delay: var(--drop-delay, 0ms);
+}
+.rm-move.rg-anim-slide-left,
+.rm-place.rg-anim-slide-left {
+  animation: cellHorizontalSlide 0.46s cubic-bezier(0.22, 1.08, 0.36, 1) both;
+}
+
+/* 主盘面实时一步步分解动作进度灯带 */
+.board-step-strip {
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.92));
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.bss-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.bss-rounds {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+}
+.bss-round-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #334155;
+  background: #0f172a;
+  color: #94a3b8;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.bss-round-chip:hover { border-color: #fbbf24; color: #fde68a; }
+.bss-round-chip.active {
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  border-color: #fde047;
+  color: #1c1000;
+}
+.bss-beats {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.bss-arrow {
+  color: #64748b;
+  font-size: 11px;
+  user-select: none;
+}
+.bss-beat {
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid #334155;
+  background: rgba(15, 23, 42, 0.85);
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.bss-beat:hover { border-color: #38bdf8; color: #fff; }
+.bss-beat.done {
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #6ee7b7;
+}
+.bss-beat.active {
+  color: #fff;
+  transform: translateY(-1px);
+}
+.bss-beat.active[data-phase="initial"] { background: #334155; border-color: #94a3b8; }
+.bss-beat.active[data-phase="hit"] { background: linear-gradient(135deg, #d97706, #b45309); border-color: #fde047; box-shadow: 0 0 12px rgba(245, 158, 11, 0.45); }
+.bss-beat.active[data-phase="vanish"] { background: linear-gradient(135deg, #db2777, #9333ea); border-color: #f9a8d4; box-shadow: 0 0 12px rgba(236, 72, 153, 0.45); }
+.bss-beat.active[data-phase="move"] { background: linear-gradient(135deg, #0284c7, #0369a1); border-color: #7dd3fc; box-shadow: 0 0 12px rgba(56, 189, 248, 0.45); }
+.bss-beat.active[data-phase="place"] { background: linear-gradient(135deg, #059669, #047857); border-color: #6ee7b7; box-shadow: 0 0 12px rgba(16, 185, 129, 0.45); }
+.bss-beat.active[data-phase="final"] { background: linear-gradient(135deg, #4f46e5, #7c3aed); border-color: #c4b5fd; box-shadow: 0 0 12px rgba(124, 58, 237, 0.45); }
+.bss-caption {
+  font-size: 12px;
+  color: #e2e8f0;
+  line-height: 1.45;
+  padding-left: 2px;
+}
+.bss-caption b { color: #fde047; }

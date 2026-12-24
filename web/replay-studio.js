@@ -452,13 +452,23 @@
       ];
     }
 
-    // 第 2 拍盘面：普通/百搭中奖格清空留洞（removed），镀金中奖格原地翻转为夺宝 S（transforms）
+    // 第 2 拍盘面：普通/百搭中奖格清空留洞（removed，记录碎裂残影），镀金中奖格原地翻转为夺宝 S（transforms）
     const vanishedBoard = clone(before);
+    const vanishGhosts = new Map();
+    const topVanishGhosts = new Map();
     for (const col of topRemovedList) {
-      if (col >= 0 && col < vanishedBoard.topBoard.length) vanishedBoard.topBoard[col] = '';
+      if (col >= 0 && col < vanishedBoard.topBoard.length) {
+        if (vanishedBoard.topBoard[col] && vanishedBoard.topBoard[col] !== '#') {
+          topVanishGhosts.set(col, vanishedBoard.topBoard[col]);
+        }
+        vanishedBoard.topBoard[col] = '';
+      }
     }
     for (const c of removedList) {
       if (vanishedBoard.midBoard[c.row] && c.col >= 0 && c.col < vanishedBoard.midBoard[c.row].length) {
+        if (vanishedBoard.midBoard[c.row][c.col]) {
+          vanishGhosts.set(`${c.row},${c.col}`, vanishedBoard.midBoard[c.row][c.col]);
+        }
         vanishedBoard.midBoard[c.row][c.col] = '';
       }
     }
@@ -472,6 +482,8 @@
     const movedBoard = clone(vanishedBoard);
     const mainMoved = new Set();
     const topMoved = new Set();
+    const moveDeltaMap = new Map();
+    const topMoveDeltaMap = new Map();
 
     if (hasExplicit) {
       for (const m of topMoves) {
@@ -479,8 +491,9 @@
       }
       for (const m of topMoves) {
         if (m.to >= 0 && m.to < movedBoard.topBoard.length && m.from >= 0 && m.from < before.topBoard.length) {
-          movedBoard.topBoard[m.to] = before.topBoard[m.from];
+          movedBoard.topBoard[m.to] = vanishedBoard.topBoard[m.from] || before.topBoard[m.from];
           topMoved.add(m.to);
+          topMoveDeltaMap.set(m.to, Math.max(1, m.from - m.to));
         }
       }
       for (const m of moves) {
@@ -493,6 +506,7 @@
         if (movedBoard.midBoard[m.to.row] && vanishedBoard.midBoard[m.from.row] && m.to.col >= 0 && m.to.col < movedBoard.midBoard[m.to.row].length) {
           movedBoard.midBoard[m.to.row][m.to.col] = vanishedBoard.midBoard[m.from.row][m.from.col];
           mainMoved.add(`${m.to.row},${m.to.col}`);
+          moveDeltaMap.set(`${m.to.row},${m.to.col}`, Math.max(1, m.to.row - m.from.row));
         }
       }
     } else {
@@ -508,7 +522,10 @@
         let dst = rows - 1;
         for (const s of survivors) {
           movedBoard.midBoard[dst][c] = s.sym;
-          if (dst !== s.fromRow) mainMoved.add(`${dst},${c}`);
+          if (dst !== s.fromRow) {
+            mainMoved.add(`${dst},${c}`);
+            moveDeltaMap.set(`${dst},${c}`, Math.max(1, dst - s.fromRow));
+          }
           dst--;
         }
       }
@@ -526,7 +543,10 @@
         for (let i = 0; i < survivors.length; i++) {
           const dstCol = validCols[i];
           movedBoard.topBoard[dstCol] = survivors[i].sym;
-          if (dstCol !== survivors[i].fromCol) topMoved.add(dstCol);
+          if (dstCol !== survivors[i].fromCol) {
+            topMoved.add(dstCol);
+            topMoveDeltaMap.set(dstCol, Math.max(1, survivors[i].fromCol - dstCol));
+          }
         }
       }
     }
@@ -620,6 +640,8 @@
           board: vanishedBoard,
           mainHighlight: emptyMain,
           topHighlight: emptyTop,
+          vanishGhosts,
+          topVanishGhosts,
           mainTransformed: transformSet,
           wildAssignMap: emptyMap,
           scatterCells: emptyMain,
@@ -643,6 +665,8 @@
           scatterCells: emptyMain,
           mainMoved,
           topMoved,
+          moveDeltaMap,
+          topMoveDeltaMap,
           mainPlaced: emptyMain,
           topPlaced: emptyTop,
           stats,
@@ -706,6 +730,8 @@
         board: vanishedBoard,
         mainHighlight: emptyMain,
         topHighlight: emptyTop,
+        vanishGhosts,
+        topVanishGhosts,
         mainTransformed: emptyMain,
         wildAssignMap: emptyMap,
         scatterCells: emptyMain,
@@ -729,6 +755,8 @@
         scatterCells: emptyMain,
         mainMoved,
         topMoved,
+        moveDeltaMap,
+        topMoveDeltaMap,
         mainPlaced: emptyMain,
         topPlaced: emptyTop,
         stats,
@@ -1170,15 +1198,26 @@
       kind,
       mainHighlight,
       topHighlight,
+      vanishGhosts = new Map(),
+      topVanishGhosts = new Map(),
       mainTransformed = new Set(),
       wildAssignMap = new Map(),
       scatterCells = new Set(),
       mainMoved,
       topMoved,
+      moveDeltaMap = new Map(),
+      topMoveDeltaMap = new Map(),
       mainPlaced,
       topPlaced,
     } = frame;
     const cols = board.midBoard[0]?.length || (isGemfallGame(gameCode) ? 5 : 6);
+    const maxPlacedByCol = new Map();
+    mainPlaced.forEach((k) => {
+      const [pr, pc] = k.split(',').map(Number);
+      const prev = maxPlacedByCol.get(pc);
+      if (prev === undefined || pr > prev) maxPlacedByCol.set(pc, pr);
+    });
+
     let topHtml = '';
     if (board.topBoard.length > 0) {
       topHtml = `
@@ -1191,12 +1230,18 @@
           <div class="rm-grid" style="grid-template-columns:repeat(${board.topBoard.length}, minmax(0, 1fr));">
             ${board.topBoard.map((sym, idx) => {
               if (sym === '#') return '<div class="rm-spacer"></div>';
-              if (!sym) return '<div class="rm-hole">空洞</div>';
+              if (!sym) {
+                const gSym = topVanishGhosts.get(idx);
+                const gMeta = gSym ? symMeta(gSym, gameCode) : null;
+                return `<div class="rm-hole">${gMeta ? `<div class="cell-vanish-ghost ${gMeta.cls}"><span class="rm-icon">${gMeta.icon}</span></div>` : ''}空洞</div>`;
+              }
               const meta = symMeta(sym, gameCode);
               const isHl = topHighlight.has(idx);
               const isMv = topMoved.has(idx);
               const isPl = topPlaced.has(idx);
-              return `<div class="rm-cell ${meta.cls}${isHl ? ' rm-hit' : ''}${isMv ? ' rm-move rg-anim-slide-left' : ''}${isPl ? ' rm-place rg-anim-slide-left' : ''}">
+              const dCols = topMoveDeltaMap.get(idx) || 1;
+              const styleAttr = isMv ? `style="--slide-px:${dCols * 82}px;"` : (isPl ? 'style="--slide-px:96px;"' : '');
+              return `<div class="rm-cell ${meta.cls}${isHl ? ' rm-hit' : ''}${isMv ? ' rm-move rg-anim-slide-left' : ''}${isPl ? ' rm-place rg-anim-slide-left' : ''}" ${styleAttr}>
                 ${isMv ? '<span class="rm-badge rm-badge-move">←</span>' : ''}
                 ${isPl ? '<span class="rm-badge rm-badge-place">新</span>' : ''}
                 <span class="rm-icon">${meta.icon}</span>
@@ -1213,7 +1258,9 @@
         const sym = board.midBoard[r][c];
         const key = `${r},${c}`;
         if (!sym) {
-          midCells.push('<div class="rm-hole rm-hole-main">空洞</div>');
+          const gSym = vanishGhosts.get(key);
+          const gMeta = gSym ? symMeta(gSym, gameCode) : null;
+          midCells.push(`<div class="rm-hole rm-hole-main">${gMeta ? `<div class="cell-vanish-ghost ${gMeta.cls}"><span class="rm-icon">${gMeta.icon}</span><span class="rm-name">${esc(gMeta.name)}</span></div>` : ''}空洞</div>`);
           continue;
         }
         const meta = symMeta(sym, gameCode);
@@ -1223,7 +1270,15 @@
         const isSc = scatterCells.has(key);
         const isMv = mainMoved.has(key);
         const isPl = mainPlaced.has(key);
-        midCells.push(`<div class="rm-cell rm-cell-main ${meta.cls}${isHl ? ' rm-hit' : ''}${isTf ? ' rm-transform' : ''}${isSc ? ' rm-scatter-spot' : ''}${isMv ? ' rm-move rg-anim-drop' : ''}${isPl ? ' rm-place rg-anim-drop' : ''}">
+        const dRows = moveDeltaMap.get(key) || 1;
+        let styleAttr = '';
+        if (isMv) {
+          styleAttr = `style="--drop-px:-${dRows * 58}px;"`;
+        } else if (isPl) {
+          const maxPr = maxPlacedByCol.get(c) ?? r;
+          styleAttr = `style="--drop-px:-${Math.round((maxPr + 1.35) * 58)}px;--drop-delay:${Math.max(0, (maxPr - r) * 45)}ms;"`;
+        }
+        midCells.push(`<div class="rm-cell rm-cell-main ${meta.cls}${isHl ? ' rm-hit' : ''}${isTf ? ' rm-transform' : ''}${isSc ? ' rm-scatter-spot' : ''}${isMv ? ' rm-move rg-anim-drop' : ''}${isPl ? ' rm-place rg-anim-drop' : ''}" ${styleAttr}>
           ${wildAs ? `<span class="rm-badge rm-badge-wild">W→${esc(wildAs)}</span>` : ''}
           ${isTf ? '<span class="rm-badge rm-badge-transform">转S</span>' : ''}
           ${isMv ? '<span class="rm-badge rm-badge-move">↓</span>' : ''}
