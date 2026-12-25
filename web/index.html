@@ -284,7 +284,7 @@
               <select id="sel-game">
                 <option value="casual-cascade-voyage">远航连消 (casual-cascade-voyage · 4×6+顶部4格)</option>
                 <option value="casual-cascade-cruise">邮轮实体轴带 (casual-cascade-cruise · 4×6+免费局)</option>
-                <option value="casual-cascade-gemfall">宝石狂潮 (casual-cascade-gemfall · 4×5+镀金转夺宝+可追加免费)</option>
+                <option value="casual-cascade-gemfall">宝石狂潮 (casual-cascade-gemfall · 4×5+镀金转百搭+可追加免费)</option>
               </select>
             </div>
             <div class="field">
@@ -392,7 +392,7 @@
           <div id="gemfall-ladder-bar" class="gf-ladder-bar hidden" aria-label="连消倍率阶梯"></div>
           <div id="win-tier-banner" class="gf-win-tier hidden" aria-live="polite"></div>
 
-          <!-- 实时一步步分解动作进度灯带（① 命中 → ② 消除留洞/转S → ③ 旧格移动↓ → ④ 新格补位↓，支持点击任意步骤定格重播） -->
+          <!-- 实时一步步分解动作进度灯带（① 命中 → ② 消除留洞/转W → ③ 旧格移动↓ → ④ 新格补位↓，支持点击任意步骤定格重播） -->
           <div id="board-step-strip" class="board-step-strip hidden" aria-live="polite"></div>
 
           <!-- 盘面舞台（对齐 dplay-admin-webapp 深蓝金边视觉舞台） -->
@@ -405,7 +405,11 @@
 
             <!-- 主盘面 4x6 / 4x5 -->
             <div class="board-section-label" id="mid-board-label">中间主盘面 <code>mid_board[row][col]</code>（4 行 × 6 列，消除后往下掉 ↓，顶部补新符号）</div>
-            <div id="mid-board-grid" class="grid-6 mid-grid"></div>
+            <div id="gf-main-preview-note" class="gf-main-preview-note hidden">预备行 · 下方出现空位时，先落入同列最深的空位。进入主盘前不计奖，也不计入夺宝数量。</div>
+            <div id="mid-board-window">
+              <div id="gf-main-preview-row" class="grid-5 gf-main-preview-row hidden" role="group" aria-label="预备行，不计奖"></div>
+              <div id="mid-board-grid" class="grid-6 mid-grid"></div>
+            </div>
 
             <!-- 点击任意盘面格子弹出的符号动态赔率与特殊机制预览卡（策划 4.2 -> 11） -->
             <div id="cell-preview-card" class="gf-cell-preview hidden"></div>

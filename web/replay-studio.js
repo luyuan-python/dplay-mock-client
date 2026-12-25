@@ -83,7 +83,7 @@
 
   function symMeta(code, gameCode = '') {
     const s = String(code || '');
-    if (isGemfallGame(gameCode) || s.endsWith('_GOLD') || /^[B-H]$/.test(s)) {
+    if (isGemfallGame(gameCode) || GEMFALL_SYMBOLS[s]?.gold || /^[B-H]$/.test(s)) {
       if (GEMFALL_SYMBOLS[s]) return GEMFALL_SYMBOLS[s];
     }
     return CASCADE_SYMBOLS[s] || GEMFALL_SYMBOLS[s] || { icon: '❓', name: String(code || '?'), cls: 'rg-sym-K', gold: false, baseId: s };
@@ -131,13 +131,19 @@
     return unitCentsOf(bet) * base;
   }
 
+  function normalizePreview(row) {
+    return Array.isArray(row) && row.length === 5 && row.every((s) => typeof s === 'string' && s.length > 0)
+      ? row.slice() : [];
+  }
+
   function normalizeBoard(raw) {
-    if (!raw || typeof raw !== 'object') return { topBoard: [], midBoard: [] };
+    if (!raw || typeof raw !== 'object') return { topBoard: [], midBoard: [], previewBoard: [] };
     const topRaw = raw.top_board || raw.topBoard || raw.top || [];
     const midRaw = raw.mid_board || raw.midBoard || raw.mid || raw.board || [];
     const topBoard = Array.isArray(topRaw) ? topRaw.slice() : [];
     const midBoard = Array.isArray(midRaw) ? midRaw.map((r) => (Array.isArray(r) ? r.slice() : [])) : [];
-    return { topBoard, midBoard };
+    // 预备行独立于计奖主盘和远航顶轴。老版本未记录时不补造符号。
+    return { topBoard, midBoard, previewBoard: normalizePreview(raw.preview_board ?? raw.previewBoard) };
   }
 
   function cellCol(c) {
@@ -190,7 +196,7 @@
     const hasTop = topCells.length > 0;
     const hasWild = mainCells.some((c) => normBoard.midBoard[c.row]?.[c.col] === 'W') ||
       topCells.some((col) => normBoard.topBoard[col] === 'W');
-    const hasGold = mainCells.some((c) => String(normBoard.midBoard[c.row]?.[c.col] || '').endsWith('_GOLD'));
+    const hasGold = mainCells.some((c) => symMeta(normBoard.midBoard[c.row]?.[c.col], gameCode).gold);
 
     return {
       symbol,
@@ -249,10 +255,10 @@
         const meta = symMeta(sym, gameCode);
         const symName = meta.name;
         const isWild = sym === 'W';
-        const isGold = Boolean(meta.gold || String(sym).endsWith('_GOLD'));
+        const isGold = Boolean(meta.gold);
         const posLabel = isWild
           ? (isGf ? `主盘${row + 1}行(🌈百搭W→${win.symbol})` : `主盘${row + 1}行(百搭)`)
-          : (isGold ? `主盘${row + 1}行(✨${symName}·中奖转S)` : `主盘${row + 1}行(${symName})`);
+          : (isGold ? `主盘${row + 1}行(✨${symName}·中奖后转换)` : `主盘${row + 1}行(${symName})`);
         cells.push({
           col,
           row,
@@ -373,10 +379,7 @@
 
   // 1:1 移植 cascade.ts buildRoundMotionFrames（gemfall 自动升级为 5 拍真实过程动图；voyage/cruise 保持 4 拍）
   function buildRoundMotionFrames(round, fallbackAfter, cappedStop = false, gameCode = '') {
-    const clone = (b) => ({
-      topBoard: b.topBoard.slice(),
-      midBoard: b.midBoard.map((r) => r.slice()),
-    });
+    const clone = normalizeBoard;
 
     const isGf = isGemfallGame(gameCode) ||
       ((round.transforms || []).length > 0) ||
@@ -452,7 +455,7 @@
       ];
     }
 
-    // 第 2 拍盘面：普通/百搭中奖格清空留洞（removed，记录碎裂残影），镀金中奖格原地翻转为夺宝 S（transforms）
+    // 第 2 拍盘面：普通/百搭中奖格清空留洞（removed，记录碎裂残影），镀金中奖格按 transforms 原地翻转
     const vanishedBoard = clone(before);
     const vanishGhosts = new Map();
     const topVanishGhosts = new Map();
@@ -481,6 +484,7 @@
     const hasExplicit = moves.length > 0 || topMoves.length > 0 || placed.length > 0 || topPlaced.length > 0;
     const movedBoard = clone(vanishedBoard);
     const mainMoved = new Set();
+    let movedTransforms = 0;
     const topMoved = new Set();
     const moveDeltaMap = new Map();
     const topMoveDeltaMap = new Map();
@@ -501,9 +505,10 @@
           movedBoard.midBoard[m.from.row][m.from.col] = '';
         }
       }
-      // 关键：从命中转换后的基准盘面 vanishedBoard 读取搬运符号（保证刚由镀金转出的 S 正确随重力下落！）
+      // 从转换后的盘面读取搬运符号，只有实际移位的转换格才计入下落数。
       for (const m of moves) {
         if (movedBoard.midBoard[m.to.row] && vanishedBoard.midBoard[m.from.row] && m.to.col >= 0 && m.to.col < movedBoard.midBoard[m.to.row].length) {
+          if (transformSet.has(`${m.from.row},${m.from.col}`)) movedTransforms++;
           movedBoard.midBoard[m.to.row][m.to.col] = vanishedBoard.midBoard[m.from.row][m.from.col];
           mainMoved.add(`${m.to.row},${m.to.col}`);
           moveDeltaMap.set(`${m.to.row},${m.to.col}`, Math.max(1, m.to.row - m.from.row));
@@ -523,6 +528,7 @@
         for (const s of survivors) {
           movedBoard.midBoard[dst][c] = s.sym;
           if (dst !== s.fromRow) {
+            if (transformSet.has(`${s.fromRow},${c}`)) movedTransforms++;
             mainMoved.add(`${dst},${c}`);
             moveDeltaMap.set(`${dst},${c}`, Math.max(1, dst - s.fromRow));
           }
@@ -582,6 +588,19 @@
       }
     }
 
+    const previewLandings = new Map();
+    if (isGf) {
+      placedBoard.previewBoard = normalizePreview((round.afterBoard || fallbackAfter)?.previewBoard);
+      // placed 的数组顺序不代表下落顺序。每列最深的补位格才对应原预备符号。
+      if (before.previewBoard.length) {
+        for (const { cell: { row, col } } of placed) {
+          if (row > (previewLandings.get(col) ?? -1)) previewLandings.set(col, row);
+        }
+        for (const [col, row] of previewLandings) {
+          if (placedBoard.midBoard[row]?.[col] !== before.previewBoard[col]) previewLandings.delete(col);
+        }
+      }
+    }
     const settleBoard = round.afterBoard && round.afterBoard.midBoard.length > 0 ? clone(round.afterBoard) : clone(placedBoard);
     const scatterCells = new Set();
     for (let r = 0; r < settleBoard.midBoard.length; r++) {
@@ -608,8 +627,9 @@
       const wildNote = wildAssignments.length > 0
         ? `；单格 WILD 排他绑定 ${wildAssignments.map((w) => `(${w.cell.row},${w.cell.col})→${symMeta(w.as, gameCode).name}[${w.as}]`).join('、')}`
         : '';
+      const targetName = transforms[0]?.to === 'S' ? '夺宝 S' : '百搭 W';
       const tfNote = transforms.length > 0
-        ? `，镀金待转夺宝 ${transforms.length} 格`
+        ? `，镀金待转${targetName} ${transforms.length} 格`
         : '';
       const scCount = scatterCells.size;
       const scAward = scCount >= 3 ? Math.min(16, 10 + (scCount - 3) * 2) : 0;
@@ -633,9 +653,9 @@
         },
         {
           kind: 'vanish',
-          title: '② 消除留洞 & 镀金转 S',
+          title: transforms.length ? `② 消除留洞 & 镀金转${targetName}` : '② 消除留洞',
           caption: transforms.length > 0
-            ? `普通/百搭消除留洞 ${stats.mainRemoved} 格（removed）；参与中奖的 ${transforms.length} 颗镀金宝石不消除，原地褪去金框翻转为 🌟夺宝 S（transforms）！`
+            ? `普通/百搭消除留洞 ${stats.mainRemoved} 格（removed）；参与中奖的 ${transforms.length} 颗镀金宝石不消除，原地褪去金框翻转为${targetName}（transforms）！`
             : `普通/百搭消除留洞 ${stats.mainRemoved} 格（removed），本轮无镀金格参与中奖`,
           board: vanishedBoard,
           mainHighlight: emptyMain,
@@ -653,9 +673,9 @@
         },
         {
           kind: 'move',
-          title: '③ 旧格与新 S 下落',
+          title: movedTransforms ? `③ 旧格下落 · 含 ${movedTransforms} 颗新转出的${targetName}` : '③ 旧格移位',
           caption: stats.mainMoved > 0
-            ? `上方存留宝石${transforms.length > 0 ? '与刚由镀金翻出的 🌟夺宝 S ' : ''}受重力垂直下落 ${stats.mainMoved} 格填补空洞（moves ↓）`
+            ? `本轮有 ${stats.mainMoved} 颗符号沿本列下落填补空洞（moves ↓）${movedTransforms ? `，其中 ${movedTransforms} 颗是刚转出的${targetName}` : ''}。`
             : '本轮空洞均位于列顶，存留符号无需下落（moves = []）',
           board: movedBoard,
           mainHighlight: emptyMain,
@@ -674,7 +694,10 @@
         {
           kind: 'place',
           title: '④ 列顶补入新宝石',
-          caption: `列顶滑入补满 ${stats.mainPlaced} 颗新宝石（placed ↓，第 2/3/4 列可新抽出 ✨镀金宝石）`,
+          caption: previewLandings.size
+            ? `补入 ${stats.mainPlaced} 格，其中 ${previewLandings.size} 颗来自预备行。每列原预备符号落到本列最下方的补位格，其余空位从上方依次补齐。`
+            : `列顶补位 ${stats.mainPlaced} 格（placed）。第 2、3、4 列的普通宝石可以镀金。`,
+          previewLandings,
           board: placedBoard,
           mainHighlight: emptyMain,
           topHighlight: emptyTop,
@@ -690,7 +713,7 @@
         {
           kind: 'settle',
           title: '⑤ 终盘对账 & 夺宝计数',
-          caption: `本轮落定对账一致！当前场上共有 ${scCount} 颗 🌟夺宝 S${scAward > 0 ? `（已满 ≥3 颗门槛：若停盘即获 ${scAward} 次免费旋转！）` : '（停盘满 3/4/5/6+ 颗送 10/12/14/16 次免费转）'}`,
+          caption: `本轮落定后主盘有 ${scCount} 颗 🌟夺宝 S${settleBoard.previewBoard.length ? '，预备行的 S 不计入' : ''}${scAward > 0 ? `（若停盘可获 ${scAward} 次免费旋转）` : '（停盘满 3/4/5/6+ 颗送 10/12/14/16 次免费转）'}`,
           board: settleBoard,
           mainHighlight: emptyMain,
           topHighlight: emptyTop,
@@ -781,7 +804,7 @@
   }
 
   function applyStepToBoard(board, c) {
-    // 先在命中后基准盘面 postHit 上应用镀金原地转 S（transforms），再应用 removed + moves + placed
+    // 先在命中后基准盘面 postHit 上应用镀金原地转换（transforms），再应用 removed + moves + placed
     const postHit = board.midBoard.map((r) => r.slice());
     for (const tf of (c.transforms || [])) {
       const tr = Number(tf.cell?.row);
@@ -835,7 +858,7 @@
         if (col >= 0 && col < nextTop.length) nextTop[col] = pl.symbol;
       }
     }
-    return { topBoard: nextTop, midBoard: nextMid };
+    return { topBoard: nextTop, midBoard: nextMid, previewBoard: normalizePreview(c.preview_after) };
   }
 
   // 把 /api/bet/detail 的某一条 detail 转成 CascadeReplayModel（兼容 mock 与真实 Go 后端）
@@ -873,10 +896,7 @@
     const rawCascades = snap.spin.cascades || [];
 
     const rounds = rawCascades.map((c, idx) => {
-      const normBoard = c.board ? normalizeBoard(c.board) : {
-        topBoard: rollingBoard.topBoard.slice(),
-        midBoard: rollingBoard.midBoard.map((r) => r.slice()),
-      };
+      const normBoard = normalizeBoard(c.board || rollingBoard);
       const hasExplicitRemoved = c.removed !== undefined || c.top_removed !== undefined;
       const removed = (c.removed || []).map((x) => ({ row: Number(x.row), col: Number(cellCol(x)) }));
       const topRemoved = (c.top_removed || []).slice();
@@ -1001,7 +1021,7 @@
     };
     const syntheticDetail = {
       seq: spinData.seq || 1,
-      snapshot_version: 1,
+      snapshot_version: isGemfallGame(gcStr) && normalizePreview(spinData.spin.initial?.preview_board).length ? 2 : 1,
       config_version: enterData?.config_version || '',
       settlement_type: isFree ? 'free' : 'draw',
       win: spinData.win || '0.00',
@@ -1151,7 +1171,7 @@
           return;
         }
         const ruleTail = isGf
-          ? '从第 1 列起连续命中 3~5 列按路计奖；第 2/3/4 列镀金宝石中奖原地转 🌟S；单格 🌈W 排他择高绑定；终盘 3/4/5/6+ 颗 🌟S 送 10/12/14/16 次免费转（免费内可无限追加）。'
+          ? '从第 1 列起连续命中 3~5 列按路计奖；第 2/3/4 列每个中奖金边按本轮 transforms 转换一次；单格 🌈W 排他择高绑定；终盘 3/4/5/6+ 颗 🌟S 送 10/12/14/16 次免费转（免费内可无限追加）。'
           : (hasTopBoard
             ? '从第 1 列起相邻列连续命中即奖，顶部横轴计入第 2～5 列，⚓ 百搭替代普通符号。'
             : '从第 1 列起相邻列连续命中即奖（不要求同行），终盘 ≥4 个 🌟 夺宝触发免费旋转。');
@@ -1190,8 +1210,35 @@
   }
 
   // ------------------------------------------------------------------
-  // 3. 本轮真实 4 拍 / 5 拍过程动图弹窗（gemfall 支持 5 拍含镀金原地转 S 与 WILD 绑定）
+  // 3. 本轮真实 4 拍 / 5 拍过程动图弹窗（gemfall 支持 5 拍含镀金原地转换 与 WILD 绑定）
   // ------------------------------------------------------------------
+  function renderPreviewRow(board, gameCode, landings, dimmed = false) {
+    if (!isGemfallGame(gameCode) || !board.previewBoard?.length) return '';
+    return `<div class="gf-replay-preview-label">预备行 · 未落入主盘的符号不计奖、不计夺宝</div>
+      <div class="gf-replay-preview-row${dimmed ? ' gf-replay-preview-dim' : ''}">
+        ${board.previewBoard.map((sym, col) => {
+          const meta = symMeta(sym, gameCode);
+          const title = esc(`第${col + 1}列预备 · ${meta.name}（${sym}）`);
+          return `<div class="gf-replay-preview-tile ${meta.cls}${landings?.has(col) ? ' gf-replay-preview-refill' : ''}" role="img" title="${title}" aria-label="${title}">${meta.icon} ${meta.gold ? '金' : ''}${esc(meta.baseId)}</div>`;
+        }).join('')}
+      </div>`;
+  }
+
+  function renderPreviewTrace(round, landings) {
+    const before = round.board.previewBoard;
+    if (!before?.length) return '';
+    const after = round.afterBoard.previewBoard;
+    const trace = before.map((sym, col) => {
+      const row = landings?.get(col);
+      const hasFill = round.placed.some((p) => p.cell.col === col);
+      const action = row !== undefined ? `↓ 主盘第${row + 1}行 (row=${row})`
+        : hasFill ? '与最下方补位符号不符' : '本列未补位';
+      return `<div>第${col + 1}列 · ${esc(sym)} ${action}，补后预备 ${esc(after[col] || '未记录')}</div>`;
+    });
+    return `<div>• <code class="rg-dev-code">preview_board</code> 每列预备符号与落点</div>
+      ${trace.join('')}`;
+  }
+
   function renderMotionBoardHtml(frame, gameCode = '') {
     const {
       board,
@@ -1276,13 +1323,15 @@
           styleAttr = `style="--drop-px:-${dRows * 58}px;"`;
         } else if (isPl) {
           const maxPr = maxPlacedByCol.get(c) ?? r;
-          styleAttr = `style="--drop-px:-${Math.round((maxPr + 1.35) * 58)}px;--drop-delay:${Math.max(0, (maxPr - r) * 45)}ms;"`;
+          const span = maxPr + (frame.previewLandings?.has(c) ? 1 : 1.35);
+          styleAttr = `style="--drop-px:-${Math.round(span * 58)}px;--drop-delay:${Math.max(0, (maxPr - r) * 45)}ms;"`;
         }
-        midCells.push(`<div class="rm-cell rm-cell-main ${meta.cls}${isHl ? ' rm-hit' : ''}${isTf ? ' rm-transform' : ''}${isSc ? ' rm-scatter-spot' : ''}${isMv ? ' rm-move rg-anim-drop' : ''}${isPl ? ' rm-place rg-anim-drop' : ''}" ${styleAttr}>
+        const fromPreview = frame.previewLandings?.get(c) === r;
+        midCells.push(`<div class="rm-cell rm-cell-main ${meta.cls}${isHl ? ' rm-hit' : ''}${isTf ? ' rm-transform' : ''}${isSc ? ' rm-scatter-spot' : ''}${isMv ? ' rm-move rg-anim-drop' : ''}${isPl ? ' rm-place rg-anim-drop' : ''}${fromPreview ? ' gf-replay-preview-drop' : ''}" ${styleAttr}>
           ${wildAs ? `<span class="rm-badge rm-badge-wild">W→${esc(wildAs)}</span>` : ''}
-          ${isTf ? '<span class="rm-badge rm-badge-transform">转S</span>' : ''}
+          ${isTf ? `<span class="rm-badge rm-badge-transform">转${esc(sym)}</span>` : ''}
           ${isMv ? '<span class="rm-badge rm-badge-move">↓</span>' : ''}
-          ${isPl ? '<span class="rm-badge rm-badge-place">新</span>' : ''}
+          ${isPl ? `<span class="rm-badge rm-badge-place">${fromPreview ? '新·预备↓' : '新'}</span>` : ''}
           ${meta.gold ? '<span class="gf-gold-tag">✨金</span>' : ''}
           <span class="rm-icon">${meta.icon}</span>
           <span class="rm-name">${esc(meta.name)}</span>
@@ -1294,6 +1343,7 @@
       <div class="rm-board-wrap">
         <div class="rm-board-inner">
           ${topHtml}
+          ${renderPreviewRow(board, gameCode, frame.previewLandings)}
           <div class="rm-grid" style="grid-template-columns:repeat(${cols}, minmax(0, 1fr));">
             ${midCells.join('')}
           </div>
@@ -1405,7 +1455,7 @@
                     </div>
                     <div class="rm-legend">
                       <span><b style="color:#fcd34d;">金框</b>=命中</span>
-                      ${isGf ? '<span><b style="color:#f472b6;">紫金转S</b>=镀金转夺宝</span>' : ''}
+                      ${isGf ? '<span><b style="color:#f472b6;">紫色角标</b>=本轮金边转换结果</span>' : ''}
                       <span><b style="color:#7dd3fc;">蓝框↓/←</b>=旧格移位</span>
                       <span><b style="color:#6ee7b7;">绿框新</b>=新格补位</span>
                     </div>
@@ -1430,12 +1480,13 @@
                   <div class="rm-mono-list">
                     ${isGf ? `
                       <div>• <code class="rg-dev-code">wild_assignments</code> 单格 WILD 排他绑定 ${stats.wildAssigned} 格${(activeRound.wildAssignments || []).length ? ` [${activeRound.wildAssignments.map((w) => `(${w.cell.row},${w.cell.col})→${w.as}`).join(', ')}]` : ''}</div>
-                      <div>• <code class="rg-dev-code">transforms</code> 镀金原地转 S 共 ${stats.transformed} 格（不进 removed）${(activeRound.transforms || []).length ? ` [${activeRound.transforms.map((t) => `(${t.cell.row},${t.cell.col}):${t.from}→${t.to}`).join(', ')}]` : ''}</div>
+                      <div>• <code class="rg-dev-code">transforms</code> 镀金原地转换 共 ${stats.transformed} 格（不进 removed）${(activeRound.transforms || []).length ? ` [${activeRound.transforms.map((t) => `(${t.cell.row},${t.cell.col}):${t.from}→${t.to}`).join(', ')}]` : ''}</div>
                     ` : ''}
                     <div>• <code class="rg-dev-code">removed</code> 主盘消除 ${stats.mainRemoved} 格${stats.topRemoved > 0 ? ` · top_removed 顶轴 ${stats.topRemoved} 格` : ''}</div>
                     <div>• <code class="rg-dev-code">moves</code> 主盘下落 ${stats.mainMoved} 格${stats.topMoved > 0 ? ` · top_moves 顶轴左推 ${stats.topMoved} 格` : ''}</div>
                     <div>• <code class="rg-dev-code">placed</code> 主盘顶补 ${stats.mainPlaced} 格${stats.topPlaced > 0 ? ` · top_placed 顶轴右补 ${stats.topPlaced} 格` : ''}</div>
-                    ${isGf ? `<div>• <code class="rg-dev-code">after S 计数</code> 本轮落定后场上共 ${stats.scatterCount} 颗 🌟夺宝 S</div>` : ''}
+                    ${isGf ? renderPreviewTrace(activeRound, frames[3].previewLandings) : ''}
+                    ${isGf ? `<div>• <code class="rg-dev-code">after.mid_board</code> 本轮落定后主盘共 ${stats.scatterCount} 颗 🌟夺宝 S</div>` : ''}
                   </div>
                 </div>
               </div>
@@ -1510,7 +1561,7 @@
     if (win.count < cols) notes.push(`第 ${win.count + 1} 列中断`);
     if (win.hasTop) notes.push('含顶部横轴符号计入对应列');
     if (win.hasWild) notes.push(isGf ? `含单格排他百搭 🌈W 绑定为 ${win.symbol}` : '含百搭 ⚓W 替代');
-    if (win.hasGold) notes.push('含第 2/3/4 列 ✨镀金宝石（结算后原地翻转为 🌟S，不消除）');
+    if (win.hasGold) notes.push('含第 2/3/4 列 ✨镀金宝石（结算后按本轮记录原地转换，不消除）');
 
     const scale = Number(betSpec.scale ?? 1) || 1;
     const isScaled = scale > 1;
@@ -1558,12 +1609,12 @@
           const sym = board.midBoard[r]?.[c];
           const cellMeta = symMeta(sym, gameCode);
           const isWild = hit && sym === 'W';
-          const isGold = hit && Boolean(cellMeta.gold || String(sym || '').endsWith('_GOLD'));
+          const isGold = hit && Boolean(cellMeta.gold);
           const inPath = activeMainHit ? activeMainHit.has(`${r},${c}`) : false;
           const dimmed = hit && activeMainHit !== null && !inPath;
           const wildIcon = isGf ? '🌈' : '⚓';
           mainCellsHtml.push(`<div class="we-cell${hit ? ' hit' : ''}${inPath ? ' path-focus' : ''}${dimmed ? ' path-dim' : ''}">
-            ${hit ? `<div class="we-token${isWild ? ' wild' : ''}${isGold ? ' gold' : ''}" title="${isWild ? `百搭 W 替代 ${esc(win.symbol)}` : (isGold ? `镀金 ${esc(cellMeta.name)}（中奖原地转 S）` : `${esc(win.symbol)} ${esc(meta.name)}`)}">
+            ${hit ? `<div class="we-token${isWild ? ' wild' : ''}${isGold ? ' gold' : ''}" title="${isWild ? `百搭 W 替代 ${esc(win.symbol)}` : (isGold ? `镀金 ${esc(cellMeta.name)}（中奖原地转换）` : `${esc(win.symbol)} ${esc(meta.name)}`)}">
               ${isWild ? wildIcon : meta.icon}${isWild ? '<span class="we-wild-tag">W</span>' : ''}${isGold ? '<span class="we-gold-tag">金</span>' : ''}
             </div>` : ''}
           </div>`);
@@ -1611,6 +1662,7 @@
 
           <div class="we-board-shell">
             ${topRowHtml}
+            ${renderPreviewRow(board, gameCode, null, Boolean(activePath))}
             <div class="we-main-frame" style="grid-template-columns:repeat(${cols}, 44px);">${mainCellsHtml.join('')}</div>
             <div class="we-col-counts" style="grid-template-columns:repeat(${cols}, 44px);">${colPillsHtml}</div>
           </div>
@@ -1727,7 +1779,7 @@
             ? ` · 符号合计 <b>${formatScaleMultiplier(sumCoins, scale)}×</b>（${sumCoins}÷${scale}）${rd.multiplier > 1 ? ` × ${rd.multiplier} = ${formatScaleMultiplier(rd.winCoins || sumCoins * rd.multiplier, scale)}×` : ''}`
             : ` · 符号合计 <b>${sumCoins}</b> 基础分${rd.multiplier > 1 ? ` × ${rd.multiplier} = ${rd.winCoins} 基础分` : ''}`;
           const ruleIntro = isGf
-            ? '从最左第 1 列起，相同宝石（含第 2/3/4 列 ✨镀金宝石及单格排他绑定的 🌈百搭 W）在相邻各列连续命中 3~5 列即按路计奖（<b>同轮按基础赔率从小到大排列，各单项先乘当轮连消倍率再独立向下取整到分</b>）；参与中奖的 ✨镀金宝石不消除，原地翻转为 🌟夺宝 S 并随重力下落。'
+            ? '从最左第 1 列起，相同宝石（含第 2/3/4 列 ✨镀金宝石及单格排他绑定的 🌈百搭 W）在相邻各列连续命中 3~5 列即按路计奖（<b>同轮按基础赔率从小到大排列，各单项先乘当轮连消倍率再独立向下取整到分</b>）；参与中奖的 ✨镀金宝石不消除，按本轮 transforms 原地翻转并随重力下落。'
             : `从最左侧第 1 列起，相同符号${hasTop ? '（或百搭 ⚓）' : ''}在相邻各列连续出现即可中奖${hasTop ? '' : '（不含百搭，同一符号只结算最长连轴）'}，<b>不要求排在同一横行</b>；同一列出现多个相同符号时，按「各列命中格数相乘」计算总组合路数。${hasTop ? ' 顶部横轴格归属对应第 2～5 列一并计入。' : ' 终盘 ≥4 个 🌟 Scatter 触发免费旋转。'}`;
 
           bodyEl.innerHTML = `
@@ -1807,7 +1859,7 @@
         : (activeRound?.wins || []).flatMap((w) => w.mainCells);
       const removedTopCells = hasRemoved ? activeRound.topRemoved : (activeRound?.wins || []).flatMap((w) => w.topCells);
       const removedSet = new Set(removedCells.map((c) => `${c.row},${c.col}`));
-      const tfSet = new Set((activeRound?.transforms || []).map((t) => `${t.cell.row},${t.cell.col}`));
+      const tfTargets = new Map((activeRound?.transforms || []).map((t) => [`${t.cell.row},${t.cell.col}`, t.to]));
       const topRemovedSet = new Set(removedTopCells);
       const activeRoundSum = !isFinal ? sumBreakdown.rounds[roundIdx] : null;
 
@@ -1834,9 +1886,9 @@
           const meta = symMeta(sym, replay.gameCode);
           const key = `${r},${c}`;
           const hit = removedSet.has(key);
-          const isTf = tfSet.has(key);
-          boardHtml += `<div class="cr-cell ${meta.cls}${hit ? ' cr-cell-hit' : ''}" style="position:relative;" title="第${r + 1}行第${c + 1}列: ${esc(meta.name)} (${esc(sym)})${isTf ? ' · 中奖原地转S' : ''}">
-            <span>${meta.icon}</span><b>${esc(meta.name)}</b>${isTf ? '<span class="gf-gold-tag">转S</span>' : (meta.gold ? '<span class="gf-gold-tag">✨金</span>' : '')}
+          const isTf = tfTargets.has(key);
+          boardHtml += `<div class="cr-cell ${meta.cls}${hit ? ' cr-cell-hit' : ''}" style="position:relative;" title="第${r + 1}行第${c + 1}列: ${esc(meta.name)} (${esc(sym)})${isTf ? ` · 中奖原地转${esc(tfTargets.get(key))}` : ''}">
+            <span>${meta.icon}</span><b>${esc(meta.name)}</b>${isTf ? `<span class="gf-gold-tag">转${esc(tfTargets.get(key))}</span>` : (meta.gold ? '<span class="gf-gold-tag">✨金</span>' : '')}
           </div>`;
         }
       }
@@ -1868,6 +1920,7 @@
               <button type="button" class="cr-pill${isFinal ? ' active' : ''}" data-cr-round="${replay.rounds.length}">终盘</button>
             </div>` : ''}
 
+          ${renderPreviewRow(board, replay.gameCode)}
           <div class="cr-board-grid" style="grid-template-columns:repeat(${cols}, minmax(0, 1fr));">${boardHtml}</div>
 
           <div class="cr-payouts">

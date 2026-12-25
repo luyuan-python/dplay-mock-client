@@ -175,10 +175,10 @@
       field: 'data.capped / rules.max_win_multiplier',
     },
     {
-      term: '镀金宝石原地转夺宝（transforms · gemfall 专属）',
+      term: '镀金宝石原地转百搭（transforms · gemfall 专属）',
       cat: '策划/程序',
-      plain: '宝石狂潮第 2、3、4 列的普通宝石会随机带流光金框（A_GOLD~H_GOLD）。它参与中奖后「不会炸掉消失」，而是原地褪去金框变成 🌟 夺宝 (S)，紧接着随重力一起往下掉！',
-      example: '接口里这颗格子出现在 cascades[].transforms（from:"A_GOLD", to:"S"），绝不会出现在 removed 里！',
+      plain: '宝石狂潮第 2、3、4 列的普通宝石会随机带流光金框（A_GOLD~H_GOLD）。每颗中奖金边按普通宝石计奖后原地变成 🌈 百搭 (W)，随本列下落。多路共用一格只转换一次，W 不计入夺宝。',
+      example: '接口里这颗格子出现在 cascades[].transforms（from:"A_GOLD", to:"W"），绝不会出现在 removed 里！',
       field: 'symbols[].gold / cascades[].transforms',
     },
     {
@@ -341,7 +341,7 @@
       const tfCount = (d?.spin?.cascades || []).reduce((acc, c) => acc + ((c.transforms || []).length), 0);
       const waCount = (d?.spin?.cascades || []).reduce((acc, c) => acc + ((c.wild_assignments || []).length), 0);
       const extraTag = [
-        tfCount > 0 ? `✨ 镀金转夺宝 ${tfCount} 格` : '',
+        tfCount > 0 ? `✨ 镀金转换 ${tfCount} 格` : '',
         waCount > 0 ? `🌈 WILD 排他绑定 ${waCount} 格` : '',
         d?.capped ? '🔥 触发封顶停盘' : '',
         d?.free_spins_awarded ? (isFree ? `🔄 Retrigger 追加 +${d.free_spins_awarded} 次免费转` : `🎉 触发赠送 ${d.free_spins_awarded} 次免费转`) : '',

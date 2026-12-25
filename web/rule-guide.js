@@ -163,19 +163,20 @@
       gameCode: 'casual-cascade-gemfall',
       name: '宝石狂潮',
       icon: '💎',
-      tagline: '4×5 宝石盘 · 1024 路 · 第 2/3/4 列镀金原地转夺宝 · 双阶梯 · 免费无限追加',
-      summaryBadges: ['4×5 共 1024 路', '第 2/3/4 列镀金转 S', '单格 WILD 排他择高', '阶梯 [1,2,3,5]/[2,4,6,10]', '免费无限 Retrigger'],
+      tagline: '4×5 宝石盘 · 1024 路 · 第 2/3/4 列镀金原地转百搭 · 双阶梯 · 免费无限追加',
+      summaryBadges: ['4×5 共 1024 路', '第 2/3/4 列镀金转 W', '单格 WILD 排他择高', '阶梯 [1,2,3,5]/[2,4,6,10]', '免费无限 Retrigger'],
       scenes: [
         {
           id: 'gf-gold-layout',
           stepNo: 1,
-          tabLabel: '4×5 与镀金框',
+          tabLabel: '主盘、预备行与镀金框',
           title: '第 1 幕 · 4×5 宝石盘面与「第 2/3/4 列专属镀金框」',
           badge: '盘面与镀金',
           plainText:
-            '宝石狂潮采用 5 列 × 4 行宝石盘（理论最高 4^5 = 1024 路）。普通宝石共 8 种（A~H），其中只有中间「第 2、3、4 列」抽出的普通宝石有概率带流光金框（A_GOLD~H_GOLD）；最左第 1 列、最右第 5 列以及百搭 W、夺宝 S 永远不会镀金。算奖时镀金宝石与同名普通宝石合并算路！',
+            '只有下方 5 列 × 4 行计奖。上方露出约三分之一的 5 颗符号正在等候补位，落入主盘前不算路数，夺宝 S 也不计数。每次主转或免费转都重新生成预备行。8 种普通宝石 A～H 只有在第 2、3、4 列才可能镀金，金边与普通宝石合并算路。百搭 W 和夺宝 S 不会镀金。',
           devMapping: [
             { field: 'layout = {rows:4, cols:5}', desc: '主盘 4 行 × 5 列（无顶轴），max_ways = 1024' },
+            { field: 'preview_board[col]', desc: '列号 0～4。进桌读 initial_board，重连读 last_board。每次旋转从 spin.initial 开始，停盘看 spin.final。旧局无此字段时只显示主盘。' },
             { field: 'symbols[].base_id & gold', desc: 'A_GOLD 显式下发 base_id:"A", gold:true，前端无需做字符串切分' },
             { field: 'rules.gold_reels = [1,2,3]', desc: '0 起算列下标：仅中间第 2、3、4 列可生成镀金宝石' },
           ],
@@ -214,15 +215,16 @@
         {
           id: 'gf-transform-drop',
           stepNo: 4,
-          tabLabel: '镀金转 S 并下落',
-          title: '第 4 幕 · 镀金宝石中奖不消失！原地翻转为 🌟夺宝 S 并随重力下落',
+          tabLabel: '镀金转 W 并下落',
+          title: '第 4 幕 · 镀金宝石中奖不消失！原地翻转为 🌈百搭 W 并随重力下落',
           badge: '核心特色',
           plainText:
-            '这是宝石狂潮最爽的核心机制：普通宝石和百搭中奖后会炸掉留出空洞（removed），但「参与中奖的 ✨镀金宝石不会消除」——它会在原地褪去金框直接翻转为一颗 🌟夺宝 S（transforms），紧接着和上方未消除的宝石一起受重力垂直掉到底部，永久留在盘面上帮你凑免费局！',
+            '中奖金边先按普通宝石计奖，每颗原地转一个百搭 W。只有 1 颗也转，多路共用同格只转一次，未中奖保留金边。W 随本列下落，下一轮可替代普通宝石，再中奖就消除。每列的预备符号先填最下面的空位，其余符号从上方跟进。若空了两格，预备符号就落到主盘第 2 行，新符号补在第 1 行，列顶再露出下一颗。没有空位的列保持原样。',
           devMapping: [
-            { field: 'cascades[i].transforms', desc: '[{cell:{row,col}, from:"A_GOLD", to:"S"}]，镀金中奖格绝不进 removed！' },
-            { field: 'cascades[i].moves', desc: '基于转换完成后的盘面搬运，刚翻出的 S 会随下方空洞正常下落' },
-            { field: 'cascades[i].placed', desc: '列顶补入新宝石（由于镀金格未消失留场，该列顶补数量相应少 1 格）' },
+            { field: 'cascades[i].transforms', desc: '[{cell:{row,col}, from:"A_GOLD", to:"W"}]，镀金中奖格绝不进 removed！' },
+            { field: 'cascades[i].moves', desc: '基于转换完成后的盘面搬运，刚翻出的 W 会随下方空洞正常下落' },
+            { field: 'cascades[i].placed', desc: '按 cell.col 分组，cell.row 最大的补位格接住该列原预备符号。金边转 W 留场，不占补位名额。' },
+            { field: 'cascades[i].preview_after', desc: '/spin 本轮补位后的预备行。/bet/detail 可用 board.preview_board 和 after.preview_board 核对前后变化。' },
           ],
           stageKind: 'gemfall_transform_drop',
         },
@@ -233,7 +235,7 @@
           title: '第 5 幕 · 免费局阶梯翻倍 [2,4,6,10] & 无上限 Retrigger 追加',
           badge: '免费与倍增',
           plainText:
-            '连消停盘后，场上共有 3 / 4 / 5 / 6+ 颗 🌟夺宝 S（含刚由镀金变出来的！）即送 10 / 12 / 14 / 16 次免费旋转。进入免费局后连消倍率阶梯直接从 [×1,×2,×3,×5] 翻倍升级为 [×2,×4,×6,×10]！免费期间某转停盘若再次凑满 ≥3 颗 S，继续追加 +10~+16 次，无上限累加，全部打完一次性派彩入账！',
+            '连消停盘后，场上共有 3 / 4 / 5 / 6+ 颗 🌟夺宝 S（只数终盘主盘的 S，W 不计入）即送 10 / 12 / 14 / 16 次免费旋转。进入免费局后连消倍率阶梯直接从 [×1,×2,×3,×5] 翻倍升级为 [×2,×4,×6,×10]！免费期间某转停盘若再次凑满 ≥3 颗 S，继续追加 +10~+16 次，无上限累加，全部打完一次性派彩入账！',
           devMapping: [
             { field: 'rules.ladder / free_ladder', desc: '主游戏 [1, 2, 3, 5] vs 免费模式 [2, 4, 6, 10]（第 4+ 轮封顶 ×5 / ×10）' },
             { field: 'initial_spins + extra_spins', desc: 'free_spin 显式拆分初始赠送与累计追加次数，总和恒等于 total_spins' },
@@ -311,7 +313,7 @@
       '④ 第 4 轮连消：符号合计 4.00 × 连消倍数 5 = +20.00 SC（本转累计 +51.00）',
     ],
     gemfall_gold_layout: [
-      '① 4 行 × 5 列宝石盘：最高 4×4×4×4×4 = 1,024 路',
+      '① 主盘最多 4×4×4×4×4 = 1,024 路。图中预备行有 1 颗 S，主盘有 1 颗 S，实际只计 1 颗。',
       '② 第 1 列与第 5 列永远只出普通宝石（绝不出现金框）',
       '③ 中间第 2、3、4 列的普通宝石按概率披上 ✨流光金框（A_GOLD~H_GOLD）',
       '④ 算路时 A_GOLD 与普通 A 完全等价合并计数，接口显式带 base_id:"A", gold:true',
@@ -330,9 +332,9 @@
     ],
     gemfall_transform_drop: [
       '① 第 2 列命中 2 格：(0,1)✨镀金红宝 A_GOLD 与 (2,1)普通红宝 A',
-      '② 分道扬镳：(2,1)普通 A 消除留洞（removed）；(0,1)A_GOLD 原地翻转为 🌟夺宝 S（transforms）！',
-      '③ 重力下落：刚变出来的 🌟夺宝 S 与中间未消旧格一起往下掉填洞（moves ↓）',
-      '④ 列顶补位：因镀金格转 S 留在场上，本列只需从顶部补入 1 颗新宝石（placed ↓）',
+      '② 分道扬镳：(2,1)普通 A 消除留洞（removed）；(0,1)A_GOLD 原地翻转为 🌈百搭 W（transforms）！',
+      '③ 重力下落：刚变出来的 🌈百搭 W 与中间未消旧格一起往下掉填洞（moves ↓）',
+      '④ 命中 2 格 − 转 W 留场 1 格 = 补 1 格。预备蓝宝 B 落到 (0,1)，新预备绿晶 C 在列顶等候。',
     ],
     gemfall_ladder_retrigger: [
       '① 停盘集齐 3 / 4 / 5 / 6+ 颗 🌟S → 触发 10 / 12 / 14 / 16 次免费旋转（仅主转扣 1 次本金）',
@@ -804,6 +806,7 @@
   }
 
   function renderGemfallGoldLayoutStage(phase) {
+    const goldBases = { A_GOLD: 'A', B_GOLD: 'B', C_GOLD: 'C', D_GOLD: 'D' };
     const board = [
       ['A', 'B_GOLD', 'A', 'E', 'F'],
       ['C', 'D', 'C_GOLD', 'W', 'G'],
@@ -826,8 +829,8 @@
     for (let r = 0; r < 4; r++) {
       for (let c = 0; c < 5; c++) {
         const raw = board[r][c];
-        const isGold = raw.endsWith('_GOLD');
-        const base = raw.replace('_GOLD', '');
+        const base = goldBases[raw] || raw;
+        const isGold = Boolean(goldBases[raw]);
         const m = meta[base];
         const isEdge = c === 0 || c === 4;
         const isMid = c >= 1 && c <= 3;
@@ -846,6 +849,10 @@
         <div class="rg-board-box">
           <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-bottom:6px;">
             ${colHeaders.map((h, ci) => `<div class="rg-col-count ${ci >= 1 && ci <= 3 ? 'ok' : ''}">${h}</div>`).join('')}
+          </div>
+          <div class="gf-replay-preview-label">预备行 · 不计路数和夺宝</div>
+          <div class="gf-replay-preview-row">
+            ${['D', 'B', 'S', 'E', 'C'].map((sym) => `<div class="gf-replay-preview-tile ${meta[sym].cls}">${meta[sym].icon} ${sym}</div>`).join('')}
           </div>
           <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;">${cells.join('')}</div>
         </div>
@@ -931,18 +938,18 @@
       { tag: 'row 2', text: '♦️ 普通红宝 A ✨', cls: 'rg-tile gf-sym-A rg-ring-amber' },
       { tag: 'row 3', text: '🤍 白晶 H（未中奖）', cls: 'rg-tile gf-sym-H' },
     ] : phase === 1 ? [
-      { tag: 'transforms', text: '🌟 原地变夺宝 S（不消除！）', cls: 'rg-tile gf-sym-S rm-transform' },
+      { tag: 'transforms', text: '🌈 原地变百搭 W（不消除！）', cls: 'rg-tile gf-sym-W rm-transform' },
       { tag: 'row 1', text: '🔮 紫晶 D（保留）', cls: 'rg-tile gf-sym-D' },
       { tag: 'removed', text: '💥 普通 A 消除留洞', cls: 'rg-tile rg-tile-vanish rg-anim-vanish' },
       { tag: 'row 3', text: '🤍 白晶 H（不动）', cls: 'rg-tile gf-sym-H' },
     ] : phase === 2 ? [
       { tag: '顶部空洞', text: '等待顶补 1 格…', cls: 'rg-tile-hole' },
-      { tag: 'moves ↓', text: '🌟 刚转出的夺宝 S 下落 ↓', cls: 'rg-tile gf-sym-S rg-ring-sky rg-anim-drop' },
+      { tag: 'moves ↓', text: '🌈 刚转出的百搭 W 下落 ↓', cls: 'rg-tile gf-sym-W rg-ring-sky rg-anim-drop' },
       { tag: 'moves ↓', text: '🔮 紫晶 D 下落 ↓', cls: 'rg-tile gf-sym-D rg-ring-sky rg-anim-drop' },
       { tag: 'row 3', text: '🤍 白晶 H（底部）', cls: 'rg-tile gf-sym-H' },
     ] : [
-      { tag: 'placed ↓', text: '🔷 新补蓝宝 B（绿框新）', cls: 'rg-tile gf-sym-B rg-ring-green rg-anim-drop' },
-      { tag: '留场夺宝', text: '🌟 夺宝 S（永久留场凑免费！）', cls: 'rg-tile gf-sym-S rg-ring-amber' },
+      { tag: 'placed ↓', text: '🔷 预备蓝宝 B 进入主盘', cls: 'rg-tile gf-sym-B rg-ring-green gf-guide-preview-drop' },
+      { tag: '下轮百搭', text: '🌈 百搭 W（下轮可替代）', cls: 'rg-tile gf-sym-W rg-ring-amber' },
       { tag: 'row 2', text: '🔮 紫晶 D', cls: 'rg-tile gf-sym-D' },
       { tag: 'row 3', text: '🤍 白晶 H', cls: 'rg-tile gf-sym-H' },
     ];
@@ -954,7 +961,12 @@
             <span>第 2 列（镀金列）单列放大</span>
             <span class="rg-mono">步骤 ${phase + 1}/4</span>
           </div>
-          <div class="rg-window-rows">
+          <div class="rg-window-rows gf-guide-preview-column">
+            <div class="gf-replay-preview-row">
+              ${phase === 3
+                ? '<div class="gf-replay-preview-tile gf-sym-C gf-replay-preview-refill">💚 预备绿晶 C</div>'
+                : '<div class="gf-replay-preview-tile gf-sym-B">🔷 预备蓝宝 B</div>'}
+            </div>
             ${colSlots.map((s) => s.cls === 'rg-tile-hole'
               ? `<div class="rg-tile-hole">${esc(s.text)}</div>`
               : `<div class="${s.cls}"><span class="rg-tile-tag">${esc(s.tag)}</span><span>${esc(s.text)}</span></div>`).join('')}
@@ -962,9 +974,9 @@
         </div>
         <div class="rg-step-list">
           <div class="rg-step-card${phase === 0 ? ' active' : ''}"><b>① 命中判定：</b>镀金 <code>A_GOLD</code> 与普通 <code>A</code> 同时命中红宝连线。</div>
-          <div class="rg-step-card${phase === 1 ? ' active' : ''}"><b>② 转换 vs 消除：</b>普通 <code>A</code> 进 <code>removed</code> 消失；<code>A_GOLD</code> 进 <code>transforms</code> 原地变 <code>S</code>！</div>
-          <div class="rg-step-card${phase === 2 ? ' active' : ''}"><b>③ 同步下落：</b>刚变出的 <code>🌟S</code> 与 <code>🔮D</code> 一起按 <code>moves</code> 下落填补 <code>row 2</code> 的空洞。</div>
-          <div class="rg-step-card${phase === 3 ? ' active' : ''}"><b>④ 顶补 1 格：</b>本列命中 2 格但 1 格转 S 留场，因此列顶 <code>placed</code> 严格只补 1 格！</div>
+          <div class="rg-step-card${phase === 1 ? ' active' : ''}"><b>② 转换 vs 消除：</b>普通 <code>A</code> 进 <code>removed</code> 消失；<code>A_GOLD</code> 进 <code>transforms</code> 原地变 <code>W</code>！</div>
+          <div class="rg-step-card${phase === 2 ? ' active' : ''}"><b>③ 同步下落：</b>刚变出的 <code>🌈W</code> 与 <code>🔮D</code> 一起按 <code>moves</code> 下落填补 <code>row 2</code> 的空洞。</div>
+          <div class="rg-step-card${phase === 3 ? ' active' : ''}"><b>④ 补 1 格。</b> 预备蓝宝 B 进入主盘第 1 行。绿晶 C 接替它，等下一次本列出现空位。</div>
         </div>
       </div>`;
   }

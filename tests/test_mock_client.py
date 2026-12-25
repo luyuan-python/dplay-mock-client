@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from mock_engine import CRUISE_CODE, GEMFALL_CODE, VOYAGE_CODE, MockEngine, parse_minor  # noqa: E402
+from cli import GAME_IDS  # noqa: E402
 from server import make_handler  # noqa: E402
 
 
@@ -114,6 +116,118 @@ class TestMockEngine(unittest.TestCase):
         self.assertEqual(last_c["moves"], [])
         self.assertEqual(last_c["placed"], [])
 
+    def test_gemfall_game_id_in_history_detail_and_cli(self) -> None:
+        self.assertEqual(GAME_IDS, {VOYAGE_CODE: 10, CRUISE_CODE: 11, GEMFALL_CODE: 15})
+        self.engine.handle_set_scenario({"scenario": "no_win"})
+        status, body = self.engine.handle_spin(GEMFALL_CODE, self.member, {
+            "order_id": "gemfall-filter", "sku": "gemfallNormalSize100Level1",
+        })
+        self.assertEqual(status, 200)
+        order_id = body["data"]["order_id"]
+        _, history = self.engine.handle_history(self.member, {"game_id": ["15"], "include_summary": ["1"]})
+        self.assertEqual([(o["game_id"], o["order_id"]) for o in history["data"]["items"]], [(15, order_id)])
+        self.assertEqual(history["data"]["summary"][0]["game_id"], 15)
+        _, old = self.engine.handle_history(self.member, {"game_id": ["12"]})
+        self.assertEqual(old["data"]["items"], [])
+        _, detail = self.engine.handle_bet_detail(self.member, {"order_id": [order_id]})
+        self.assertEqual(detail["data"]["order"]["game_id"], 15)
+
+    def test_gemfall_preview_matches_placements_snapshots_and_reconnect(self) -> None:
+        _, enter = self.engine.handle_enter(GEMFALL_CODE, self.member)
+        symbols = {s["id"] for s in enter["data"]["symbols"]}
+
+        def check_board(board):
+            self.assertNotIn("top_board", board)
+            self.assertEqual([len(row) for row in board["mid_board"]], [5] * 4)
+            self.assertEqual(len(board["preview_board"]), 5)
+            self.assertTrue(all(symbol in symbols for symbol in board["preview_board"]))
+
+        check_board(enter["data"]["initial_board"])
+        for index, scenario in enumerate(("wild_choice", "big_cascade", "free_spin", "no_win", "wild_choice")):
+            with self.subTest(scenario=scenario, index=index):
+                free = index >= 3
+                request = {
+                    "order_id": f"preview-{index}",
+                    "sku": "free" if free else "gemfallNormalSize100Level1",
+                }
+                self.engine.handle_set_scenario({"scenario": scenario})
+                status, body = self.engine.handle_spin(GEMFALL_CODE, self.member, request)
+                self.assertEqual(status, 200)
+                data = body["data"]
+                self.assertEqual(data["mode"], "free" if free else "base")
+                _, retry = self.engine.handle_spin(GEMFALL_CODE, self.member, request)
+                self.assertEqual(retry["data"], data)
+                _, history = self.engine.handle_bet_detail(self.member, {"order_id": [data["order_id"]]})
+                detail = history["data"]["details"][-1]
+                self.assertEqual(detail["snapshot_version"], 2)
+                spin = data["spin"]
+                stored = detail["snapshot"]["spin"]
+                for name in ("initial", "final"):
+                    check_board(spin[name])
+                    self.assertEqual(spin[name], stored[name])
+
+                board = spin["initial"]
+                if scenario == "wild_choice":
+                    # 首列由上到下补 E、F、G，先入盘的 G 最终落到第 3 行。
+                    self.assertEqual(board["preview_board"][:3], ["G", "H", "F"])
+                self.assertEqual(len(spin["cascades"]), len(stored["cascades"]))
+                for view, snap in zip(spin["cascades"], stored["cascades"]):
+                    self.assertEqual(snap["board"], board)
+                    check_board(snap["after"])
+                    self.assertEqual(view["preview_after"], snap["after"]["preview_board"])
+                    for col, symbol in enumerate(board["preview_board"]):
+                        fills = [p for p in view["placed"] if p["cell"]["col"] == col]
+                        if fills:
+                            first = max(fills, key=lambda p: p["cell"]["row"])
+                            self.assertEqual(first["symbol"], symbol)
+                            self.assertEqual(snap["after"]["mid_board"][first["cell"]["row"]][col], symbol)
+                        else:
+                            self.assertEqual(view["preview_after"][col], symbol)
+                    board = snap["after"]
+                self.assertEqual(board, spin["final"])
+                if data.get("free_spin", {}).get("active"):
+                    _, reconnect = self.engine.handle_enter(GEMFALL_CODE, self.member)
+                    self.assertEqual(reconnect["data"]["free_spin"]["last_board"], board)
+
+    def test_gemfall_preview_excluded_from_scoring_and_draw_stream(self) -> None:
+        # 无奖剧本只有主盘上的 1 颗 S。即使盘外再有 5 颗 S，也不能触发免费局。
+        expected = random.Random(42)
+        self.engine.handle_enter(GEMFALL_CODE, self.member)
+        self.engine.gemfall_cfg["gold"]["rateNormal"] = [0] * 5
+        for symbol in ("S", "A"):
+            # 固定剧本的有效盘面不读权重，预备行仍按权重真实抽样。
+            self.engine.gemfall_cfg["weights"]["base"] = {symbol: [1] * 5}
+            self.engine.handle_set_scenario({"scenario": "no_win"})
+            _, body = self.engine.handle_spin(GEMFALL_CODE, self.member, {
+                "order_id": f"preview-{symbol}", "sku": "gemfallNormalSize100Level1",
+            })
+            data = body["data"]
+            self.assertEqual(data["spin"]["initial"]["preview_board"], [symbol] * 5)
+            self.assertEqual(data["spin"]["initial"], data["spin"]["final"])
+            self.assertEqual(data["spin"]["cascades"], [])
+            self.assertEqual(data["win"], "0.00")
+            self.assertEqual(data["scatters"], 1)
+            self.assertNotIn("free_spins_awarded", data)
+            expected.getrandbits(64)  # 固定无奖剧本仅消耗父单 seed。
+            self.assertEqual(self.engine._rng.getstate(), expected.getstate())
+
+    def test_gemfall_gold_per_cell_and_wild_reuse(self) -> None:
+        _, enter = self.engine.handle_enter(GEMFALL_CODE, self.member)
+        self.assertEqual(enter["data"]["rules"]["gold_transform_to"], "W")
+        for count in range(1, 5):
+            for mode in ("base", "free"):
+                with self.subTest(count=count, mode=mode):
+                    result = self.engine._gemfall_run_single_spin(mode, 100, f"gold_to_wild_{count}")
+                    rounds = result["cascades_snap"]
+                    first = rounds[0]
+                    self.assertEqual([t["to"] for t in first["transforms"]], ["W"] * count)
+                    self.assertEqual(first["wins"][0]["ways"], 2 if count in (1, 4) else 1)
+                    self.assertEqual(result["scatters"], 0)
+                    if count > 1:
+                        self.assertEqual(len(rounds[1]["wild_assignments"]), count)
+                        self.assertEqual(rounds[1]["transforms"], [])
+                    self.assertEqual(len(rounds), 1 if count == 1 else 2)
+
     def test_gemfall_four_scenarios_retrigger_reconnect_and_post_settle_idempotency(self) -> None:
         # 1. /enter 返回 18 符号（含 base_id / gold）、15 档筹码（最低档 0.02 默认）、双阶梯 [1,2,3,5]/[2,4,6,10]
         st_e0, body_e0 = self.engine.handle_enter(GEMFALL_CODE, self.member)
@@ -142,7 +256,7 @@ class TestMockEngine(unittest.TestCase):
         self.assertEqual([w["symbol"] for w in c0["wins"]], ["C", "B"])
         self.assertEqual(c0["wild_assignments"], [{"cell": {"row": 0, "col": 1}, "as": "B"}])
 
-        # 4. 剧本 3 & 4：retrigger（主转镀金转 S 凑齐 3 颗 S 触发 10 次免费转 + 免费内再次镀金转 S 追加 +10 次 = 共 20 次！）
+        # 4. 剧本 3 & 4：retrigger（主转由 3 颗自然 S 触发 10 次免费转 + 免费内再次由 3 颗 S 追加 +10 次 = 共 20 次！）
         bal_before = self.member["balance_minor"]
         self.engine.handle_set_scenario({"scenario": "retrigger"})
         st_tr, body_tr = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-rt-base", "sku": "gemfallNormalSize100Level1"})
@@ -288,7 +402,7 @@ class TestHTTPServerAndCLI(unittest.TestCase):
 
         # 构造 Node 与 macOS WebKit JavaScriptCore (jsc) 通用的纯 JS 自检脚本：
         # 1) 对全部 5 个前端 JS 文件执行 new Function 语法编译校验（零语法错误）
-        # 2) 实跑 json-inspector / onboarding-guide / rule-guide / replay-studio，检验符号隔离、5 拍镀金转 S 下落、公式不二次乘倍率
+        # 2) 检验符号隔离、五拍回放中的金边转 W 与历史转 S、公式不二次乘倍率
         shared_assert_js = r"""
 var rs = window.DPlayReplayStudio;
 var rg = window.DPlayRuleGuide;
@@ -333,6 +447,16 @@ if (frames[1].board.midBoard[0][1] !== 'S') throw new Error('beat 2 should flip 
 if (frames[2].board.midBoard[1][1] !== 'S') throw new Error('beat 3 should drop flipped S to (1,1)');
 if (frames[4].stats.scatterCount !== 2) throw new Error('beat 5 scatterCount mismatch: ' + frames[4].stats.scatterCount);
 
+if (!frames[1].caption.includes('夺宝 S') || !frames[2].title.includes('夺宝 S')) throw new Error('missing legacy S caption');
+const wildRound = JSON.parse(JSON.stringify(rp.rounds[0]));
+wildRound.transforms[0].to = 'W';
+wildRound.afterBoard.midBoard[1][1] = 'W';
+const wildFrames = rs.buildRoundMotionFrames(wildRound, wildRound.afterBoard, false, rp.gameCode);
+if (!wildFrames[1].caption.includes('百搭 W') || !wildFrames[2].title.includes('百搭 W') ||
+    wildFrames[1].board.midBoard[0][1] !== 'W' ||
+    wildFrames[2].board.midBoard[1][1] !== 'W' || wildFrames[4].stats.scatterCount !== 1)
+  throw new Error('W transform, drop or scatter count mismatch');
+
 var cruiseFrames = rs.buildRoundMotionFrames({
   board: { topBoard: [], midBoard: [['demo_B', 'demo_B', 'demo_B', 'demo_K', 'demo_Q', 'demo_J']] },
   wins: [{ mainCells: [{ row: 0, col: 0 }, { row: 0, col: 1 }, { row: 0, col: 2 }], topCells: [] }],
@@ -365,6 +489,7 @@ if (liveFrames[1].winCells.size !== 3) throw new Error('hit frame winCells misma
 if (liveFrames[2].vanishGhosts.size !== 3 || !liveFrames[2].flippedCells.has('0,1')) throw new Error('vanish frame holes/flip mismatch');
 if (liveFrames[2].mid[0][0] !== '' || liveFrames[2].mid[0][1] !== 'S') throw new Error('vanish board state mismatch');
 if (!liveFrames[3].moveDistMap.has('1,1') || liveFrames[3].mid[1][1] !== 'S' || liveFrames[3].mid[0][1] !== '') throw new Error('move frame drop S mismatch');
+if (!liveFrames[3].stepHint.includes('夺宝 S')) throw new Error('missing legacy drop label');
 if (liveFrames[4].placedCells.size !== 3 || liveFrames[4].mid[0][1] !== 'E') throw new Error('place frame refill mismatch');
 """
         import tempfile
@@ -372,8 +497,35 @@ if (liveFrames[4].placedCells.size !== 3 || liveFrames[4].mid[0][1] !== 'E') thr
             tf_path = tf.name
             tf.write(
                 "var window = this;\n"
-                "var document = { addEventListener:function(){}, getElementById:function(){return {addEventListener:function(){},classList:{add:function(){},remove:function(){},toggle:function(){}},style:{},innerHTML:'',textContent:'',value:''};}, "
-                "querySelectorAll:function(){return [];}, createElement:function(){return {style:{},appendChild:function(){},querySelector:function(){return null;},querySelectorAll:function(){return [];},addEventListener:function(){}};} , body:{dataset:{},appendChild:function(){}} };\n"
+                """var elements = {};
+function makeElement() {
+  return {
+    addEventListener:function(name,fn){this[name]=fn;}, appendChild:function(){}, querySelectorAll:function(){return [];},
+    querySelector:function(selector){return selector === '.jt-body' ? makeElement() : null;},
+    classList:{add:function(){},remove:function(){},toggle:function(){}},
+    style:{}, dataset:{}, innerHTML:'', textContent:'', value:''
+  };
+}
+var document = {
+  addEventListener:function(){}, querySelectorAll:function(){return [];},
+  getElementById:function(id){return elements[id] || (elements[id] = makeElement());},
+  createElement:makeElement, body:makeElement()
+};
+// macOS 的 jsc 仅提供 JS 运行时，补齐本测试所需的浏览器 API。
+if (typeof URLSearchParams === 'undefined') {
+  globalThis.URLSearchParams = function(search) {
+    var pairs = {};
+    this.get = function(k){return pairs[k] || null;};
+    this.set = function(k,v){pairs[k]=v;};
+    this.toString = function(){return Object.keys(pairs).map(k=>k+'='+encodeURIComponent(pairs[k])).join('&');};
+    if (search) search.slice(1).split('&').forEach(function(pair) {
+      var parts = pair.split('=');
+      pairs[parts[0]] = decodeURIComponent(parts[1]);
+    });
+  };
+}
+if (typeof performance === 'undefined') globalThis.performance = {now: Date.now};
+"""
                 "var localStorage = { getItem:function(){return null;}, setItem:function(){} };\n"
                 "var navigator = {};\n"
                 "var location = { search:'', pathname:'/gemfall' };\n"

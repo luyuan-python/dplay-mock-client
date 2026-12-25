@@ -2461,7 +2461,7 @@ input:focus, select:focus { border-color: #f59e0b; box-shadow: 0 0 0 3px rgba(24
   color: #fde68a;
   border: 1px solid #c084fc;
 }
-.tag-tf-s {
+.tag-transform {
   background: #78350f;
   color: #fef08a;
   border: 1px solid #facc15;
@@ -2601,7 +2601,7 @@ input:focus, select:focus { border-color: #f59e0b; box-shadow: 0 0 0 3px rgba(24
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-/* 5 拍过程动图专属：镀金原地转夺宝翻转高亮 & WILD 排他绑定角标 */
+/* 五拍过程动图的镀金翻转高亮与 WILD 排他绑定角标 */
 .rm-transform {
   box-shadow: 0 0 0 2px #fde047, 0 0 18px 3px #ec4899 !important;
   animation: rgFlipGoldToScatter 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -2662,6 +2662,56 @@ input:focus, select:focus { border-color: #f59e0b; box-shadow: 0 0 0 3px rgba(24
   min-height: 82px;
 }
 
+/* 预备行露出 82px 格子的下方 28px。与主盘共用五列网格，裁掉补位时从上方进入的部分。 */
+.gf-main-preview-note {
+  margin: 6px 0;
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.gf-main-preview-active {
+  border-top: 2px solid #e8b962;
+  clip-path: inset(0 -12px -12px);
+}
+.gf-main-preview-row {
+  height: 28px;
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+.gf-main-preview-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  height: 82px;
+  margin-top: -54px;
+  padding-top: 52px;
+  border-radius: 9px;
+  font: 700 11px ui-monospace, monospace;
+}
+.gf-main-preview-tile .cell-icon { font-size: 19px; }
+.gf-main-preview-enter {
+  animation: cellReelDrop var(--preview-duration) ease-out var(--reel-delay) both;
+}
+.gf-main-preview-drop.cell-placed {
+  animation-name: cellGravityDrop !important;
+}
+.gf-main-preview-drop .cell-icon {
+  animation: gfPreviewIcon var(--drop-duration) ease-out both;
+}
+@keyframes gfPreviewIcon {
+  from { transform: translateY(42px) scale(.74); }
+  to { transform: none; }
+}
+@media (max-width: 640px) {
+  .gf-main-preview-tile > span:last-child { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gf-main-preview-active :is(.gf-main-preview-enter, .cell, .cell-icon) { animation: none !important; }
+}
+
 /* 初盘滚轴按列依次落盘 */
 .cell-reel-enter {
   animation: cellReelDrop 0.36s cubic-bezier(0.2, 0.9, 0.3, 1.04) both;
@@ -2704,7 +2754,7 @@ input:focus, select:focus { border-color: #f59e0b; box-shadow: 0 0 0 3px rgba(24
   100% { transform: scale(0.18) rotate(8deg); opacity: 0; filter: brightness(2); }
 }
 
-/* 第 ② 拍：镀金宝石不消失，原地 3D 翻转为夺宝 S */
+/* 第 ② 拍的中奖镀金宝石按快照目标原地翻转 */
 .cell-transform-flip {
   box-shadow: 0 0 0 2px #fde047, 0 0 20px 4px #ec4899 !important;
   animation: rgFlipGoldToScatter 0.54s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -2742,7 +2792,7 @@ input:focus, select:focus { border-color: #f59e0b; box-shadow: 0 0 0 3px rgba(24
 /* 第 ④ 拍：新补入符号从盘面顶部金框外按真实距离 --drop-px 与从下到上延迟 --drop-delay 依次坠入 */
 .cell-placed {
   box-shadow: 0 0 0 2px #34d399, 0 6px 18px rgba(16, 185, 129, 0.35) !important;
-  animation: cellRefillDrop 0.48s cubic-bezier(0.2, 1.1, 0.34, 1) both !important;
+  animation: cellRefillDrop var(--drop-duration, 0.48s) cubic-bezier(0.2, 1.1, 0.34, 1) both !important;
   animation-delay: var(--drop-delay, 0ms) !important;
   z-index: 4;
 }
@@ -2875,3 +2925,68 @@ input:focus, select:focus { border-color: #f59e0b; box-shadow: 0 0 0 3px rgba(24
   padding-left: 2px;
 }
 .bss-caption b { color: #fde047; }
+
+/* 宝石狂潮的历史盘、逐路说明与玩法指南。预备行独立裁切，不占主盘行号。 */
+.gf-replay-preview-label {
+  margin: 0 0 5px;
+  color: #9cdef4;
+  font-size: 11px;
+  text-align: center;
+}
+.gf-replay-preview-row {
+  --preview-tile-height: 40px;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  height: calc(var(--preview-tile-height) / 3);
+  margin-bottom: 6px;
+  overflow: hidden;
+}
+.gf-replay-preview-tile {
+  position: relative;
+  height: var(--preview-tile-height);
+  margin-top: calc(var(--preview-tile-height) / -1.5);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.we-board-shell .gf-replay-preview-row {
+  --preview-tile-height: 44px;
+  grid-template-columns: repeat(5, 44px);
+  gap: 4px;
+  margin-bottom: 0;
+}
+.gf-replay-preview-dim { opacity: 0.3; }
+.rm-board-inner .gf-replay-preview-row { --preview-tile-height: 52px; }
+.rm-board-inner .gf-replay-preview-row + .rm-grid { clip-path: inset(-23px -6px -6px); }
+.gf-guide-preview-column { overflow: hidden; }
+.gf-guide-preview-column .gf-replay-preview-row {
+  --preview-tile-height: 36px;
+  grid-template-columns: 1fr;
+  margin-bottom: 0;
+}
+.gf-guide-preview-column :is(.rg-tile, .rg-tile-hole) { min-height: 36px; }
+.gf-guide-preview-drop {
+  --drop-px: -41px;
+  animation: cellGravityDrop 0.46s ease-out both;
+}
+.rm-place.gf-replay-preview-drop { animation-name: cellGravityDrop; }
+.gf-replay-preview-drop .rm-icon { animation: gfReplayIcon 0.4s ease-out both; }
+@keyframes gfReplayIcon {
+  from { transform: translateY(23px) scale(0.68); }
+  to { transform: none; }
+}
+.gf-replay-preview-refill { animation: gfPreviewEnter 0.32s 0.16s ease-out both; }
+@keyframes gfPreviewEnter {
+  from { transform: translateY(-40%); }
+  to { transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gf-replay-preview-refill, .gf-guide-preview-drop,
+  .rm-place.gf-replay-preview-drop, .gf-replay-preview-drop .rm-icon { animation: none; }
+}

@@ -29,6 +29,8 @@ DPLAY_GEMFALL_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..
 VOYAGE_CODE = "casual-cascade-voyage"
 CRUISE_CODE = "casual-cascade-cruise"
 GEMFALL_CODE = "casual-cascade-gemfall"
+GEMFALL_ID = 15
+GEMFALL_SNAPSHOT_VERSION = 2
 
 FALLBACK_VOYAGE_CONFIG: Dict[str, Any] = {
     "version": "voyage-config-1",
@@ -166,7 +168,7 @@ FALLBACK_CRUISE_CONFIG: Dict[str, Any] = {
 }
 
 FALLBACK_GEMFALL_CONFIG: Dict[str, Any] = {
-    "version": "gemfall-v1",
+    "version": "gemfall-v2",
     "rows": 4,
     "reels": 5,
     "symbols": [
@@ -196,7 +198,7 @@ FALLBACK_GEMFALL_CONFIG: Dict[str, Any] = {
         ["F", "C", "D", "H", "G"],
     ],
     "rule": {
-        "version": "gemfall-rule-1",
+        "version": "gemfall-rule-2",
         "evaluator": "ways",
         "minMatch": 3,
         "ladder": [1, 2, 3, 5],
@@ -216,7 +218,7 @@ FALLBACK_GEMFALL_CONFIG: Dict[str, Any] = {
     "allowPureWild": True,
     "gold": {
         "reels": [1, 2, 3],
-        "transformTo": "S",
+        "transformTo": "W",
         "probScale": 10000,
         "rateNormal": [0, 420, 420, 420, 0],
         "rateFree": [0, 500, 500, 500, 0],
@@ -298,7 +300,8 @@ def format_minor(minor: int) -> str:
 
 
 def load_game_config(rel_path: str, fallback: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
-    for root in (DPLAY_ROOT, DPLAY_GEMFALL_ROOT):
+    roots = (DPLAY_GEMFALL_ROOT,) if fallback is FALLBACK_GEMFALL_CONFIG else (DPLAY_ROOT, DPLAY_GEMFALL_ROOT)
+    for root in roots:
         full = os.path.join(root, rel_path)
         if os.path.isfile(full):
             try:
@@ -604,7 +607,7 @@ class MockEngine:
                 return self.ok({"scenario": None, "reset": True})
             if action in ("", "random"):
                 self.next_scenario = None
-            elif action in ("big_cascade", "free_spin", "capped", "no_win", "gold_to_scatter", "wild_choice", "retrigger"):
+            elif action in ("big_cascade", "free_spin", "capped", "no_win", "gold_to_wild_1", "gold_to_wild_2", "gold_to_wild_3", "gold_to_wild_4", "wild_choice", "retrigger"):
                 self.next_scenario = action
             else:
                 return self.fail(400, "invalid_request", f"unknown scenario: {action}")
@@ -715,7 +718,7 @@ class MockEngine:
                     "wild_win_policy": cfg.get("wildWinPolicy", "max_total_pay"),
                     "allow_pure_wild": bool(cfg.get("allowPureWild", True)),
                     "gold_reels": list(cfg["gold"]["reels"]),
-                    "gold_transform_to": cfg["gold"].get("transformTo", "S"),
+                    "gold_transform_to": cfg["gold"]["transformTo"],
                     "free_spin_awards": awards_map,
                     "allow_retrigger": bool(fs_cfg.get("allowRetrigger", True)),
                     "paytable_scale": 10000,
@@ -732,7 +735,10 @@ class MockEngine:
                     "config_version": cfg["version"],
                     "rules_version": cfg["rule"]["version"],
                     "layout": {"rows": cfg["rows"], "cols": cfg["reels"]},
-                    "initial_board": {"mid_board": copy.deepcopy(cfg["initialBoard"])},
+                    "initial_board": {
+                        "mid_board": copy.deepcopy(cfg["initialBoard"]),
+                        "preview_board": self._gemfall_preview_row("base", f"enter:{cfg['version']}"),
+                    },
                     "symbols": syms_out,
                     "sku": copy.deepcopy(self.gemfall_skus),
                     "rules": rules_obj,
@@ -751,7 +757,7 @@ class MockEngine:
                         "base_win": format_minor(fs["base_win_minor"]),
                         "free_win": format_minor(fs["free_win_minor"]),
                         "total_win": format_minor(fs["base_win_minor"] + fs["free_win_minor"]),
-                        "last_board": {"mid_board": copy.deepcopy(fs["last_board"])},
+                        "last_board": copy.deepcopy(fs["last_board"]),
                     }
                 return self.ok(data)
 
@@ -1584,7 +1590,7 @@ class MockEngine:
         return self.ok(reply)
 
     # ------------------------------------------------------------------
-    # Gemfall Rush (4x5 + 单格WILD择高 + 镀金原地转S + 双阶梯 + 可Retrigger免费局)
+    # Gemfall Rush (4x5 + 单格WILD择高 + 镀金原地转W + 双阶梯 + 可Retrigger免费局)
     # ------------------------------------------------------------------
     def _gemfall_symbol_maps(self) -> Tuple[Dict[str, str], Dict[str, str], List[str]]:
         cfg = self.gemfall_cfg
@@ -1604,7 +1610,9 @@ class MockEngine:
         normals.sort()
         return base_of, gold_of_base, normals
 
-    def _gemfall_draw_cell(self, mode: str, col: int, existing_col_syms: List[str]) -> str:
+    def _gemfall_draw_cell(
+        self, mode: str, col: int, existing_col_syms: List[str], rng: random.Random
+    ) -> str:
         cfg = self.gemfall_cfg
         base_of, gold_of_base, _ = self._gemfall_symbol_maps()
         w_table = cfg["weights"]["free" if mode == "free" else "base"]
@@ -1617,7 +1625,7 @@ class MockEngine:
             if sym == "S" and has_scatter:
                 continue
             choices.append((sym, w))
-        picked = weighted_pick(self._rng, choices)
+        picked = weighted_pick(rng, choices)
         gold_cfg = cfg["gold"]
         if col in gold_cfg["reels"] and picked in gold_of_base:
             prob_scale = int(gold_cfg.get("probScale", 10000))
@@ -1625,9 +1633,27 @@ class MockEngine:
             col_rate = int(rates[col])
             sym_rate = int(gold_cfg.get("symbolRates", {}).get(picked, prob_scale))
             thresh = (col_rate * sym_rate) // prob_scale
-            if thresh > 0 and self._rng.randrange(prob_scale) < thresh:
+            if thresh > 0 and rng.randrange(prob_scale) < thresh:
                 return gold_of_base[picked]
         return picked
+
+    def _gemfall_preview_row(self, mode: str, key: str) -> List[str]:
+        # 进场展示和每转终盘各自独立取样，不消耗开奖随机数。
+        rng = random.Random(f"gemfall:preview:{key}")
+        return [self._gemfall_draw_cell(mode, col, [], rng) for col in range(int(self.gemfall_cfg["reels"]))]
+
+    def _gemfall_attach_previews(self, result: Dict[str, Any], mode: str, seed: str, seq: int) -> None:
+        # 只在本转算完后从终盘倒推。未补位的列沿用同一颗预备符号，金边原地转换也不消耗它。
+        preview = self._gemfall_preview_row(mode, f"{seed}:{seq}")
+        result["final"]["preview_board"] = preview.copy()
+        for view, snap in zip(reversed(result["cascades_view"]), reversed(result["cascades_snap"])):
+            view["preview_after"] = preview.copy()
+            snap["after"]["preview_board"] = preview.copy()
+            # 最先进入盘面的符号落在同列最深的空位，取目标行号最大的那颗。
+            for item in sorted(view["placed"], key=lambda p: p["cell"]["row"]):
+                preview[item["cell"]["col"]] = item["symbol"]
+            snap["board"]["preview_board"] = preview.copy()
+        result["initial"]["preview_board"] = preview
 
     def _gemfall_evaluate_board(self, mid_board: List[List[str]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         cfg = self.gemfall_cfg
@@ -1758,13 +1784,13 @@ class MockEngine:
         rows = int(cfg["rows"])
         cols = int(cfg["reels"])
         ladder = list(cfg.get("freeLadder", [2, 4, 6, 10])) if mode == "free" else list(cfg["rule"]["ladder"])
-        transform_to = cfg["gold"].get("transformTo", "S")
+        transform_to = cfg["gold"]["transformTo"]
         base_of, gold_of_base, _ = self._gemfall_symbol_maps()
         gold_ids = set(gold_of_base.values())
 
         scripted_fills: List[List[List[str]]] = []
         if scenario == "big_cascade":
-            # 连续 4 轮消除升满阶梯 [1x -> 2x -> 3x -> 5x]（或免费 [2x -> 4x -> 6x -> 10x]），且第 4 轮含镀金转 S！
+            # 连续 4 轮消除升满阶梯 [1x -> 2x -> 3x -> 5x]（或免费 [2x -> 4x -> 6x -> 10x]），且第 4 轮含镀金转 W！
             mid_board = [
                 ["H", "H", "H", "G", "D"],
                 ["E", "F", "B", "G", "D"],
@@ -1777,17 +1803,32 @@ class MockEngine:
                 [["A"], ["A_GOLD"], ["A"], [], []],
                 [["E"], [], ["B"], [], []],
             ]
-        elif scenario in ("free_spin", "gold_to_scatter") or (scenario == "retrigger"):
-            # 第 1 轮：(0,1)A_GOLD 与 (1,2)B_GOLD 同时参与中奖原地翻转为 2 颗 S 并随下方消除下落，加上 (3,4)S 凑齐 3 颗 S 触发 10 次免费转！
+        elif scenario in ("free_spin", "retrigger") or (scenario or "").startswith("gold_to_wild_"):
+            # 首轮只有 A 命中。两颗及以上转出的 W 在下一轮替代 B，随后按普通百搭消除。
+            give_free = scenario in ("free_spin", "retrigger")
+            gold_count = 2 if give_free else int(scenario[-1])
             mid_board = [
-                ["A", "A_GOLD", "A", "E", "F"],
-                ["B", "B", "B_GOLD", "G", "H"],
-                ["E", "F", "G", "H", "D"],
-                ["F", "G", "H", "D", "S"],
+                ["A", "A", "A", "A", "A"],
+                ["B", "C", "D", "E", "F"],
+                ["B", "C", "D", "E", "F"],
+                ["B", "C", "D", "E", "F"],
             ]
+            if give_free:
+                # 三个独立的 S 留在盘面，金边转出的 W 永远不计赠次。
+                mid_board[3][2:] = ["S", "S", "S"]
+            gold_cells = [(0, 1), (0, 2), (0, 3), (1, 1)]
+            for r, c in gold_cells[:gold_count]:
+                mid_board[r][c] = gold_of_base["A"]
+            if gold_count == 1:
+                # 金边下方的普通 A 同时中奖并消除，刚转出的 W 从第 1 行落到第 2 行。
+                mid_board[2][1] = "A"
             scripted_fills = [
-                [["D", "G"], ["E"], ["F"], [], []],
+                [["B"], ["C"] if gold_count == 1 else [], [] if gold_count >= 2 else ["D"],
+                 [] if gold_count >= 3 else ["E"], ["F"]],
             ]
+            if gold_count >= 2:
+                scripted_fills.append([["G"] * 4, ["C"] * (2 if gold_count == 4 else 1),
+                                       ["D"], ["E"] if gold_count >= 3 else [], []])
         elif scenario == "wild_choice":
             # (0,1)W 同时可连 A（3连1路=1000）与 B（3连2路=1600），且 C 另有不占 W 的自然 3连(600) -> W 择高绑定 B，保留 C！
             mid_board = [
@@ -1811,7 +1852,7 @@ class MockEngine:
             for c in range(cols):
                 col_syms: List[str] = []
                 for r in range(rows):
-                    sym = self._gemfall_draw_cell(mode, c, col_syms)
+                    sym = self._gemfall_draw_cell(mode, c, col_syms, self._rng)
                     col_syms.append(sym)
                     mid_board[r][c] = sym
 
@@ -1856,7 +1897,7 @@ class MockEngine:
             acc_win_minor += step_minor
             acc_win_coins += step_coins
 
-            # 区分镀金原地转 SCATTER（不进 removed）与普通/WILD 消除
+            # 区分镀金原地转 WILD（不进 removed）与普通/WILD 消除
             transforms: List[Dict[str, Any]] = []
             removed_set = set()
             for (r, c) in sorted(hit_coords, key=lambda x: (x[1], x[0])):
@@ -1885,7 +1926,7 @@ class MockEngine:
                     new_syms = list(script_step[col])
                 else:
                     for _ in range(missing):
-                        ns = self._gemfall_draw_cell(mode, col, existing_syms + new_syms)
+                        ns = self._gemfall_draw_cell(mode, col, existing_syms + new_syms, self._rng)
                         new_syms.append(ns)
 
                 for idx_new, sym in enumerate(new_syms):
@@ -1925,8 +1966,8 @@ class MockEngine:
 
         scatters = sum(1 for r in range(rows) for c in range(cols) if mid_board[r][c] == "S")
         return {
-            "initial": initial_mid,
-            "final": copy.deepcopy(mid_board),
+            "initial": {"mid_board": initial_mid},
+            "final": {"mid_board": copy.deepcopy(mid_board)},
             "cascades_view": cascades_view,
             "cascades_snap": cascades_snap,
             "win_minor": acc_win_minor,
@@ -1962,6 +2003,8 @@ class MockEngine:
 
             res = self._gemfall_run_single_spin("free", bet_minor, eff_scenario)
             retrigger = self._gemfall_calc_awarded(res["scatters"], True)
+            seq = 2 + active_fs["completed_spins"]  # 主转占第 1 笔，本次免费转尚未累加。
+            self._gemfall_attach_previews(res, "free", active_fs["seed"], seq)
 
             active_fs["extra_spins"] += retrigger
             active_fs["total_spins"] = active_fs["initial_spins"] + active_fs["extra_spins"]
@@ -1970,7 +2013,6 @@ class MockEngine:
             active_fs["free_win_minor"] += res["win_minor"]
             active_fs["last_board"] = res["final"]
 
-            seq = 1 + active_fs["completed_spins"]
             is_last = active_fs["remaining_spins"] == 0
             total_win_minor = active_fs["base_win_minor"] + active_fs["free_win_minor"]
 
@@ -2002,9 +2044,9 @@ class MockEngine:
                 "balance": format_minor(member["balance_minor"]),
                 "free_spin": fs_view,
                 "spin": {
-                    "initial": {"mid_board": res["initial"]},
+                    "initial": copy.deepcopy(res["initial"]),
                     "cascades": res["cascades_view"],
-                    "final": {"mid_board": res["final"]},
+                    "final": copy.deepcopy(res["final"]),
                 },
             }
             if res["scatters"] > 0:
@@ -2047,9 +2089,9 @@ class MockEngine:
                 },
                 "spin": {
                     "attempts": 1,
-                    "initial": {"mid_board": res["initial"]},
+                    "initial": res["initial"],
                     "cascades": res["cascades_snap"],
-                    "final": {"mid_board": res["final"]},
+                    "final": res["final"],
                     "win_coins": res["win_coins"],
                     "win": format_minor(res["win_minor"]),
                     "scatters": res["scatters"],
@@ -2061,7 +2103,7 @@ class MockEngine:
             self.details_by_order[active_fs["order_id"]].append({
                 "seq": seq,
                 "snapshot_type": "cascade",
-                "snapshot_version": 1,
+                "snapshot_version": GEMFALL_SNAPSHOT_VERSION,
                 "config_version": self.gemfall_cfg["version"],
                 "settlement_type": "free",
                 "win": format_minor(res["win_minor"]),
@@ -2104,6 +2146,7 @@ class MockEngine:
 
         server_order_id = f"G{mid}-{client_order_id}"
         seed_str = str(self._rng.getrandbits(64))
+        self._gemfall_attach_previews(res, "base", seed_str, 1)
         ts_str = now_rfc3339()
         order_seq_id = self.next_order_seq
         self.next_order_seq += 1
@@ -2123,9 +2166,9 @@ class MockEngine:
             "win": format_minor(res["win_minor"]),
             "balance": format_minor(member["balance_minor"]),
             "spin": {
-                "initial": {"mid_board": res["initial"]},
+                "initial": copy.deepcopy(res["initial"]),
                 "cascades": res["cascades_view"],
-                "final": {"mid_board": res["final"]},
+                "final": copy.deepcopy(res["final"]),
             },
         }
         if res["scatters"] > 0:
@@ -2152,9 +2195,9 @@ class MockEngine:
             "balanceAfter": format_minor(member["balance_minor"]),
             "spin": {
                 "attempts": 1,
-                "initial": {"mid_board": res["initial"]},
+                "initial": res["initial"],
                 "cascades": res["cascades_snap"],
-                "final": {"mid_board": res["final"]},
+                "final": res["final"],
                 "win_coins": res["win_coins"],
                 "win": format_minor(res["win_minor"]),
                 "scatters": res["scatters"],
@@ -2166,7 +2209,7 @@ class MockEngine:
             "_member_id": mid,
             "_created_ts": int(time.time()),
             "order_id": server_order_id,
-            "game_id": 12,
+            "game_id": GEMFALL_ID,
             "game_name": "gemfall",
             "bet_type": "spin",
             "currency": member["currency"],
@@ -2227,7 +2270,7 @@ class MockEngine:
         self.details_by_order[server_order_id] = [{
             "seq": 1,
             "snapshot_type": "cascade",
-            "snapshot_version": 1,
+            "snapshot_version": GEMFALL_SNAPSHOT_VERSION,
             "config_version": self.gemfall_cfg["version"],
             "settlement_type": "draw",
             "win": format_minor(res["win_minor"]),

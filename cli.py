@@ -31,12 +31,12 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
-from mock_engine import CRUISE_CODE, GEMFALL_CODE, VOYAGE_CODE, MockEngine, format_minor, parse_minor
+from mock_engine import CRUISE_CODE, GEMFALL_CODE, GEMFALL_ID, VOYAGE_CODE, MockEngine, format_minor, parse_minor
 
 GAME_IDS: Dict[str, int] = {
     VOYAGE_CODE: 10,
     CRUISE_CODE: 11,
-    GEMFALL_CODE: 12,
+    GEMFALL_CODE: GEMFALL_ID,
 }
 
 SYMBOL_LABELS: Dict[str, str] = {
@@ -639,7 +639,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_demo.add_argument(
         "--scenario",
         default="",
-        choices=["", "big_cascade", "free_spin", "capped", "no_win", "gold_to_scatter", "wild_choice", "retrigger"],
+        choices=["", "big_cascade", "free_spin", "capped", "no_win", "gold_to_wild_1", "gold_to_wild_2", "gold_to_wild_3", "gold_to_wild_4", "wild_choice", "retrigger"],
         help="离线模式预设剧本",
     )
     sub.add_parser("smoke", parents=[common], help="7 大接口 + 未知字段 + 幂等 全链路冒烟验收")
