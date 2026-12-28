@@ -180,14 +180,6 @@ FALLBACK_GEMFALL_CONFIG: Dict[str, Any] = {
         {"id": "F", "kind": "normal", "name": "宝石F"},
         {"id": "G", "kind": "normal", "name": "宝石G"},
         {"id": "H", "kind": "normal", "name": "宝石H"},
-        {"id": "A_GOLD", "kind": "normal", "baseId": "A", "name": "镀金宝石A"},
-        {"id": "B_GOLD", "kind": "normal", "baseId": "B", "name": "镀金宝石B"},
-        {"id": "C_GOLD", "kind": "normal", "baseId": "C", "name": "镀金宝石C"},
-        {"id": "D_GOLD", "kind": "normal", "baseId": "D", "name": "镀金宝石D"},
-        {"id": "E_GOLD", "kind": "normal", "baseId": "E", "name": "镀金宝石E"},
-        {"id": "F_GOLD", "kind": "normal", "baseId": "F", "name": "镀金宝石F"},
-        {"id": "G_GOLD", "kind": "normal", "baseId": "G", "name": "镀金宝石G"},
-        {"id": "H_GOLD", "kind": "normal", "baseId": "H", "name": "镀金宝石H"},
         {"id": "W", "kind": "wild", "name": "WILD"},
         {"id": "S", "kind": "scatter", "name": "SCATTER"},
     ],
@@ -217,12 +209,8 @@ FALLBACK_GEMFALL_CONFIG: Dict[str, Any] = {
     "wildWinPolicy": "max_total_pay",
     "allowPureWild": True,
     "gold": {
-        "reels": [1, 2, 3],
-        "transformTo": "W",
-        "probScale": 10000,
         "rateNormal": [0, 420, 420, 420, 0],
         "rateFree": [0, 500, 500, 500, 0],
-        "symbolRates": {k: 10000 for k in "ABCDEFGH"},
     },
     "freeSpins": {
         "scatterThreshold": 3,
@@ -365,6 +353,7 @@ class MockEngine:
         self.gemfall_cfg, self.gemfall_cfg_source = load_game_config(
             "dplay-svc/dplay-games/dplay-gemfall/configs/config.json", FALLBACK_GEMFALL_CONFIG
         )
+        self.gemfall_cfg = self._normalize_gemfall_config(self.gemfall_cfg)
         self.voyage_skus = build_skus("voyage", 20, self.voyage_cfg["bets"])
         self.cruise_skus = build_skus("cruise", 1, self.cruise_cfg["bets"])
         self.gemfall_skus = build_skus("gemfall", 1, self.gemfall_cfg["bets"])
@@ -1588,6 +1577,41 @@ class MockEngine:
             "reply": copy.deepcopy(reply),
         }
         return self.ok(reply)
+
+    @staticmethod
+    def _normalize_gemfall_config(raw_cfg: Dict[str, Any]) -> Dict[str, Any]:
+        cfg = copy.deepcopy(raw_cfg)
+        syms = list(cfg.get("symbols") or [])
+        has_derived = {s["baseId"] for s in syms if s.get("baseId")}
+        auto_derived = []
+        last_normal_idx = -1
+        for idx, s in enumerate(syms):
+            if s.get("kind") == "normal":
+                last_normal_idx = idx
+                if not s.get("baseId") and s["id"] not in has_derived:
+                    item: Dict[str, Any] = {"id": f"{s['id']}_GOLD", "kind": "normal", "baseId": s["id"]}
+                    if s.get("name"):
+                        item["name"] = f"镀金{s['name']}"
+                    auto_derived.append(item)
+        if auto_derived:
+            pos = last_normal_idx + 1
+            cfg["symbols"] = syms[:pos] + auto_derived + syms[pos:]
+
+        reels_n = int(cfg.get("reels", 5))
+        gold = dict(cfg.get("gold") or {})
+        if "reels" not in gold and reels_n >= 3:
+            gold["reels"] = list(range(1, reels_n - 1))
+        if not gold.get("transformTo"):
+            gold["transformTo"] = "W"
+        prob_scale = int(gold.get("probScale") or 10000)
+        gold["probScale"] = prob_scale
+        sym_rates = dict(gold.get("symbolRates") or {})
+        for s in cfg["symbols"]:
+            if s.get("kind") == "normal" and not s.get("baseId"):
+                sym_rates.setdefault(s["id"], prob_scale)
+        gold["symbolRates"] = sym_rates
+        cfg["gold"] = gold
+        return cfg
 
     # ------------------------------------------------------------------
     # Gemfall Rush (4x5 + 单格WILD择高 + 镀金原地转W + 双阶梯 + 可Retrigger免费局)
