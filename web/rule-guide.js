@@ -164,7 +164,7 @@
       name: '宝石狂潮',
       icon: '💎',
       tagline: '4×5 宝石盘 · 1024 路 · 第 2/3/4 列镀金原地转百搭 · 双阶梯 · 免费无限追加',
-      summaryBadges: ['4×5 共 1024 路', '第 2/3/4 列镀金转 W', '单格 WILD 排他择高', '阶梯 [1,2,3,5]/[2,4,6,10]', '免费无限 Retrigger'],
+      summaryBadges: ['4×5 共 1024 路', '第 2/3/4 列镀金转 W', '同轮 WILD 统一替代择高', '阶梯 [1,2,3,5]/[2,4,6,10]', '免费无限 Retrigger'],
       scenes: [
         {
           id: 'gf-gold-layout',
@@ -200,13 +200,13 @@
         {
           id: 'gf-wild-policy',
           stepNo: 3,
-          tabLabel: '单格 WILD 排他择高',
-          title: '第 3 幕 · 一格百搭只帮一家！单格 WILD 排他择高绑定',
+          tabLabel: '同轮 WILD 统一替代',
+          title: '第 3 幕 · 同轮多百搭统一变同一种！遍历 A~H 选整轮最高总返奖',
           badge: '百搭策略',
           plainText:
-            '当第 2 列的一颗 🌈 百搭 W 同时能帮「♦️红宝 A（1 路=1000）」和「🔷蓝宝 B（2 路=1600）」接通 3 连时，这颗 W 不能一鱼两吃！系统自动对比整组总赔付（1600 > 1000），把 W 排他绑定给蓝宝 B（若总赔付打平则选字母序更小的 A<B<...<H）；而没用到这颗 W 的自然 3 连（如绿晶 C）照常独立发奖！',
+            '同一轮存在 1 颗或多颗 🌈 百搭 W 时，所有 W 只能统一替代同一种普通宝石（严禁一颗替 A、另一颗替 B）！系统先算自然中奖，再遍历全部 W 统一替代 A~H 的 8 种方案，选整轮总返奖最高者（如蓝宝 B 2 路=1600 > 红宝 A 1 路=1000，平局取 A<B<...<H）；没借用 W 的自然 3 连（如绿晶 C）照常独立发奖！',
           devMapping: [
-            { field: 'rules.wild_win_policy', desc: '"max_total_pay"：单格 W 排他归属总赔付最高的 1 种符号，平局取小 ID' },
+            { field: 'rules.wild_win_policy', desc: '"max_total_pay"：同轮所有 W 统一替代整轮总返奖最高的 1 种符号，平局取小 ID' },
             { field: 'cascades[i].wild_assignments', desc: '显式输出 [{cell:{row:0,col:1}, as:"B"}]，前端直接据此播连线动画' },
             { field: 'rules.allow_pure_wild = true', desc: '纯 W 连续 3~5 列时，仅按最高赔率红宝 A 独立结算 1 次' },
           ],

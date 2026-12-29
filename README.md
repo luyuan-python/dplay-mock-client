@@ -40,7 +40,7 @@ http://127.0.0.1:8765/game/casual-cascade-cruise?access_token=<令牌>&api_base=
 
 顶部 5 颗预备宝石只露出约 1/3，下面 4 行 × 5 列才计奖，最多 1,024 路。预备行里的夺宝不计数。每次下注和每次免费转都从本次 `spin.initial.preview_board` 开始。重连显示上一转的停盘画面。
 
-离线选「单格WILD排他择高绑定」剧本，暂停在第一轮补位前。第 1 列消掉了 3 颗，顶部的 G 应落到主盘第 3 行，即 `placed` 中 `col=0, row=2` 的格子。F、E 随后补到第 2 行和第 1 行。核对 `preview_after`，第 4、5 列没有补位，顶部保持原样。历史详情可直接比较每轮 `board.preview_board` 与 `after.preview_board`，旧版无预备行的注单只显示主盘。
+离线选「同轮WILD统一替代择高」剧本，暂停在第一轮补位前。第 1 列消掉了 3 颗，顶部的 G 应落到主盘第 3 行，即 `placed` 中 `col=0, row=2` 的格子。F、E 随后补到第 2 行和第 1 行。核对 `preview_after`，第 4、5 列没有补位，顶部保持原样。历史详情可直接比较每轮 `board.preview_board` 与 `after.preview_board`，旧版无预备行的注单只显示主盘。
 
 - 离线演练可打开 [宝石狂潮离线版](http://127.0.0.1:8765/gemfall?mode=offline)。抓包会显示 `offline://mock-engine`，可选 1～4 颗中奖金边的固定剧本（`gold_to_wild_1` 至 `gold_to_wild_4`）。每格只转一个 W，未中奖金边保留。`free_spin` 和 `retrigger` 由终盘三个独立 S 触发。
 - 后端在本机 8090 端口运行时，打开 [宝石狂潮联调版](http://127.0.0.1:8765/gemfall?mode=real&api_base=http://127.0.0.1:8090)。联调测试服时，切换顶部预设或在业务 API 输入框填入测试服地址，再按该服要求认证。私有域名仅保存在本机 `env.local.json`。

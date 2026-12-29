@@ -28,11 +28,11 @@
     },
     {
       match: /wild_assignments\[\]\.cell$/,
-      meaning: '本轮参与中奖的 WILD 百搭格坐标 {row, col}（单格排他绑定，同一颗 W 本轮只归属 1 个普通宝石）',
+      meaning: '本轮参与中奖的 WILD 百搭格坐标 {row, col}（同轮所有参与中奖的 WILD 统一替代同 1 种普通宝石）',
     },
     {
       match: /wild_assignments\[\]\.as$/,
-      meaning: '该格 WILD 在本轮排他替代的目标普通宝石 ID（如 "B"，按 MaxTotalPay 择高、平局取小 ID A<B<...<H）',
+      meaning: '该格 WILD 在本轮统一替代的目标普通宝石 ID（同轮所有 WILD 的 as 恒相同，遍历 A~H 选整轮总返奖最高、平局取小 ID A<B<...<H）',
     },
     {
       match: /transforms\[\]\.cell$/,
@@ -169,7 +169,7 @@
     max_ways: '单盘理论最大中奖路数（voyage=10000，cruise=4096，gemfall=1024）',
     ladder: '主游戏同一转内连续消除的倍数阶梯数组（gemfall=[1,2,3,5]，voyage/cruise=[1]）',
     free_ladder: '免费旋转模式下的连消倍数阶梯数组（gemfall=[2,4,6,10]，翻倍加成）',
-    wild_win_policy: '百搭分配判奖策略（gemfall="max_total_pay" 单格 W 排他择高绑定，同分取小 ID A<B<...<H）',
+    wild_win_policy: '百搭分配判奖策略（gemfall="max_total_pay" 同轮所有 W 统一替代整轮总返奖最高的 1 种普通宝石，同分取小 ID A<B<...<H）',
     allow_pure_wild: '是否允许纯 WILD 连续列独立按最高赔率符号计奖（gemfall=true）',
     gold_reels: '允许出现镀金符号的列下标数组（gemfall=[1,2,3]，即中间第 2/3/4 列，0 起算）',
     gold_transform_to: '镀金符号参与中奖后原地转换的目标符号 ID（新局为 "W" 百搭，历史规则为 "S" 夺宝）',
@@ -203,7 +203,7 @@
     cascades: '逐轮消除步骤数组（未中奖为空数组 []；gemfall 每项含 5 拍：高亮/W绑定 → 消除+镀金转W → 下落 → 补位 → 对账）',
     index: '本轮消除序号（从 0 开始，0 表示第 1 轮消除）',
     wins: '本轮中奖符号明细数组（gemfall 同轮多符号按基础赔率 odds 从小到大排列）',
-    wild_assignments: '本轮参与中奖的 WILD 单格排他绑定列表 [{cell:{row,col}, as:"目标普通宝石ID"}]',
+    wild_assignments: '本轮参与中奖的 WILD 统一替代绑定列表 [{cell:{row,col}, as:"目标普通宝石ID"}]（同轮 as 恒为同一种宝石）',
     as: '该格 WILD 在本轮排他替代的目标普通宝石符号 ID',
     transforms: '本轮中奖金边按坐标去重后的转换列表 [{cell:{row,col}, from:"A_GOLD", to:"W"}]。转换格不进 removed，旧单按实际 to 显示。',
     symbol: '符号编码（如 gemfall 的 A~H / A_GOLD~H_GOLD / W / S，voyage 的 H1~N / W，cruise 的 demo_*）',

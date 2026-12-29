@@ -182,9 +182,9 @@
       field: 'symbols[].gold / cascades[].transforms',
     },
     {
-      term: '单格 WILD 排他择高（wild_assignments · gemfall 专属）',
+      term: '同轮 WILD 统一替代择高（wild_assignments · gemfall 专属）',
       cat: '策划/程序',
-      plain: '宝石狂潮里同一颗 🌈 百搭 W 在同一轮只能帮「1 种」普通宝石连线（不能一鱼多吃）！系统会自动挑总赔付最高的那种宝石绑定（平局选字母序更小的 A<B<...<H），其余没用到这颗 W 的自然 3 连照常独立发奖。',
+      plain: '宝石狂潮同一轮中不管出现 1 颗还是多颗 🌈 百搭 W，所有 W 只能统一替代同「1 种」普通宝石（严禁一个 W 替 A、另一个 W 替 B）！系统自动遍历全部替代 A~H 共 8 种方案，挑选整轮总返奖最高的那种（平局选字母序更小的 A<B<...<H），其余没借用 W 的自然 3 连照常独立发奖。',
       example: 'cascades[].wild_assignments 会明确写出 [{"cell":{"row":0,"col":1},"as":"B"}]，前端照着播连线特效即可。',
       field: 'rules.wild_win_policy / cascades[].wild_assignments',
     },

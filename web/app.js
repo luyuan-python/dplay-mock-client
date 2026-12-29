@@ -380,6 +380,8 @@
       ok('每轮中奖明细之和 == 本轮奖金', stepSumOk, d.capped ? '触发单转封顶裁切，豁免未裁切等式' : (stepSumOk ? '全部吻合，一分不差' : '存在偏差'));
       if (gemfallMode) {
         ok('同轮多符号按基础赔率从小到大排列', oddsOrderOk, oddsOrderOk ? 'wins[].odds 单调非递减' : '存在赔率逆序');
+        const uniformWildOk = cascades.every((c) => new Set((c.wild_assignments || []).map((w) => w.as)).size <= 1);
+        ok('同轮多 WILD 统一替代单一普通宝石', uniformWildOk, uniformWildOk ? '每轮 wild_assignments[].as 均唯一（无跨符号拆分）' : '存在同轮 WILD 拆给多种符号');
         if (d.spin?.initial?.preview_board || d.spin?.final?.preview_board || cascades.some((c) => c.preview_after)) {
           let preview = readPreviewBoard(d.spin.initial?.preview_board);
           const issues = [];
@@ -1216,7 +1218,7 @@
         { key: 'big_cascade', label: '💥 4连消升满×5/×10 (含镀金转W)' },
         ...[1, 2, 3, 4].map((n) => ({ key: `gold_to_wild_${n}`, label: `✨ ${n} 颗金边转 ${n} 个 W` })),
         { key: 'free_spin', label: '🎁 终盘 3 颗 S 送 10 次免费转' },
-        { key: 'wild_choice', label: '🌈 单格WILD排他择高绑定' },
+        { key: 'wild_choice', label: '🌈 同轮WILD统一替代择高' },
         { key: 'retrigger', label: '🔄 免费内Retrigger追加(+10次)' },
         { key: 'no_win', label: '🌫 必不中奖' },
         { key: 'reset', label: '♻️ 重置离线数据', danger: true },
@@ -2356,7 +2358,7 @@
 
     const ruleExtra = isGf
       ? `• <strong>镀金转${goldTargetLabel()}</strong>：第 2/3/4 列镀金宝石参与中奖后不消除，按中奖坐标逐颗转为${goldTargetLabel()}，同格多路只转一次。终盘只统计实际的 S。<br/>
-         • <strong>单格 WILD 排他择高</strong>：同一颗 🌈W 同一轮只绑定总赔付最高的 1 种宝石（同分取小 ID A&lt;B&lt;...&lt;H）；纯 W 连线按红宝 A 独立计奖。<br/>
+         • <strong>同轮 WILD 统一替代择高</strong>：同一轮所有 🌈W 只能统一替代整轮总返奖最高的 1 种普通宝石（同分取小 ID A&lt;B&lt;...&lt;H，保留其他符号自然连线）；纯 W 连线按红宝 A 独立计奖。<br/>
          • <strong>双阶梯 & 无限追加免费局</strong>：主游戏阶梯 <code>${JSON.stringify(rules.ladder)}</code>，免费模式阶梯 <code>${JSON.stringify(rules.free_ladder)}</code>；终盘 3/4/5/6+ 颗 🌟S 送 10/12/14/16 次免费转，免费内可无上限 Retrigger 追加！`
       : (rules.max_win_multiplier
         ? `• 单转封顶上限：<strong>${rules.max_win_multiplier}× 总注</strong>（触顶立即停盘不消除）；终盘 ≥4 个夺宝(Scatter) 触发 8/10/12 次免费转。`

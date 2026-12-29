@@ -30,6 +30,43 @@ class TestMainPreview(unittest.TestCase):
         subprocess.run(["node", "-e", CHECK_FRAMES], input=json.dumps(replies), cwd=ROOT,
                        text=True, check=True)
 
+    def test_multi_wild_uniform_substitution_no_split(self):
+        engine = MockEngine(seed=42)
+        # 1. 多列多 W 反拆分盘面：
+        #    若错误拆成 W1(0,1)->A(6路*1000=6000) + W2(1,2)->B(4路*2500=10000) 会得 16000；
+        #    正确规则要求同轮所有 WILD 统一替代同一种普通宝石 -> 全部替代 B 得 6路*2500=15000（> 全部替代 A 的 9000）！
+        anti_split_board = [
+            ["A", "W", "A", "E", "F"],
+            ["A", "B", "W", "B", "G"],
+            ["A", "B", "A", "B", "H"],
+            ["B", "F", "H", "D", "E"],
+        ]
+        wins, wild_assigns = engine._gemfall_evaluate_board(anti_split_board)
+        self.assertEqual(1, len(wins))
+        self.assertEqual("B", wins[0]["symbol"])
+        self.assertEqual(4, wins[0]["count"])
+        self.assertEqual(6, wins[0]["ways"])
+        self.assertEqual(15000, wins[0]["pay_coins"])
+        self.assertEqual(
+            [
+                {"cell": {"row": 0, "col": 1}, "as": "B"},
+                {"cell": {"row": 1, "col": 2}, "as": "B"},
+            ],
+            wild_assigns,
+        )
+
+        # 2. 统一替代 B 的同时完整保留 A 的无百搭自然连线（1000 + 10000 = 11000）
+        with_nat_board = [
+            ["A", "A", "A", "E", "F"],
+            ["B", "W", "D", "B", "G"],
+            ["D", "B", "W", "B", "H"],
+            ["E", "F", "H", "G", "E"],
+        ]
+        wins2, wild_assigns2 = engine._gemfall_evaluate_board(with_nat_board)
+        self.assertEqual(["A", "B"], [w["symbol"] for w in wins2])
+        self.assertEqual(11000, sum(w["pay_coins"] for w in wins2))
+        self.assertTrue(all(wa["as"] == "B" for wa in wild_assigns2))
+
 
 CHECK_FRAMES = r"""
 const assert = require('node:assert/strict');

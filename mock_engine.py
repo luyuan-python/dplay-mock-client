@@ -11,7 +11,6 @@ DPlay 离线仿真后端引擎（纯 Python 3 标准库，零外部依赖）
 from __future__ import annotations
 
 import copy
-import itertools
 import json
 import os
 import random
@@ -1749,38 +1748,16 @@ class MockEngine:
             wild_assign_out = [{"cell": {"row": r, "col": c}, "as": s} for (r, c, s) in used_wilds]
             return total_coins, win_syms_tuple, wins_raw, wild_assign_out
 
-        if not wild_cells:
-            _, _, wins_raw, wild_assign_out = eval_with_assignment({})
-        else:
-            # 为每颗 W 剪枝候选目标符号：仅保留从第 0 列起至少能不断列延伸到 max(min_match-1, c) 的符号
-            cand_per_wild: List[List[str]] = []
-            for (_wr, wc) in wild_cells:
-                need_upto = max(min_match - 1, wc)
-                cands = []
-                for sym in normals:
-                    reachable = True
-                    for col in range(need_upto + 1):
-                        if not any(mid_board[r][col] == "W" or base_of.get(mid_board[r][col]) == sym for r in range(rows)):
-                            reachable = False
-                            break
-                    if reachable:
-                        cands.append(sym)
-                if not cands:
-                    cands = [normals[0]]
-                cand_per_wild.append(cands)
-
-            best_coins = -1
-            best_tie_key: Optional[Tuple[Any, ...]] = None
-            wins_raw = []
-            wild_assign_out = []
-            for combo in itertools.product(*cand_per_wild):
-                amap = {wild_cells[i]: combo[i] for i in range(len(wild_cells))}
-                t_coins, win_syms, w_list, wa_list = eval_with_assignment(amap)
-                # 希望 t_coins 越大越好；平局时替代的目标符号字典序越小越好（"A" < "B"）
-                tie_key = (win_syms if win_syms else ("~",), combo)
-                if t_coins > best_coins or (t_coins == best_coins and (best_tie_key is None or tie_key < best_tie_key)):
+        # 1. 先算完全不使用 WILD 的纯自然中奖基准（0 颗 WILD 参与）
+        best_coins, _, wins_raw, wild_assign_out = eval_with_assignment({})
+        if wild_cells:
+            # 2. 同轮存在 1 颗或多颗 WILD 时，所有 WILD 只能统一替代同一种普通宝石（遍历 A~H）：
+            #    严格仅在整轮总返奖 > best_coins 时更新，既防止零增益废 W 误消，又保证同总返奖按 A < B < ... < H 取较小 ID。
+            for sym in sorted(normals):
+                amap = {wc: sym for wc in wild_cells}
+                t_coins, _, w_list, wa_list = eval_with_assignment(amap)
+                if t_coins > best_coins:
                     best_coins = t_coins
-                    best_tie_key = tie_key
                     wins_raw = w_list
                     wild_assign_out = wa_list
 
