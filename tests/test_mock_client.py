@@ -229,14 +229,14 @@ class TestMockEngine(unittest.TestCase):
                     self.assertEqual(len(rounds), 1 if count == 1 else 2)
 
     def test_gemfall_four_scenarios_retrigger_reconnect_and_post_settle_idempotency(self) -> None:
-        # 1. /enter 返回 18 符号（含 base_id / gold）、15 档筹码（最低档 0.02 默认）、双阶梯 [1,2,3,5]/[2,4,6,10]
+        # 1. /enter 返回 18 符号（含 base_id / gold）、15 档筹码（最低档 1.00 默认）、双阶梯 [1,2,3,5]/[2,4,6,10]
         st_e0, body_e0 = self.engine.handle_enter(GEMFALL_CODE, self.member)
         self.assertEqual(st_e0, 200)
         e0 = body_e0["data"]
         self.assertEqual(len(e0["symbols"]), 18)
         self.assertEqual(len(e0["sku"]), 15)
         self.assertTrue(e0["sku"][0]["default"])
-        self.assertEqual(e0["sku"][0]["total"], "0.02")
+        self.assertEqual(e0["sku"][0]["total"], "1.00")
         a_gold = next(s for s in e0["symbols"] if s["id"] == "A_GOLD")
         self.assertEqual(a_gold["base_id"], "A")
         self.assertTrue(a_gold["gold"])
@@ -248,33 +248,33 @@ class TestMockEngine(unittest.TestCase):
         mults = [c["multiplier"] for c in body_bc["data"]["spin"]["cascades"]]
         self.assertEqual(mults, [1, 2, 3, 5])
 
-        # 3. 剧本 2：wild_choice 单格 W 择高绑定 B(2路*800=1600 > A 1路*1000=1000)，且保留无 W 的 C(600)，按赔率升序排列
+        # 3. 剧本 2：wild_choice 单格 W 择高绑定 B(2路*8000+C 10000=26000 > C 2路*10000=20000)，且保留无 W 的 C(10000)，按赔率升序排列
         self.engine.handle_set_scenario({"scenario": "wild_choice"})
         st_wc, body_wc = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-wc-1", "sku": "gemfallNormalSize100Level1"})
         self.assertEqual(st_wc, 200)
         c0 = body_wc["data"]["spin"]["cascades"][0]
-        self.assertEqual([w["symbol"] for w in c0["wins"]], ["C", "B"])
+        self.assertEqual([w["symbol"] for w in c0["wins"]], ["B", "C"])
         self.assertEqual(c0["wild_assignments"], [{"cell": {"row": 0, "col": 1}, "as": "B"}])
 
-        # 4. 剧本 3 & 4：retrigger（主转由 3 颗自然 S 触发 10 次免费转 + 免费内再次由 3 颗 S 追加 +10 次 = 共 20 次！）
+        # 4. 剧本 3 & 4：retrigger（主转由 3 颗自然 S 触发 6 次免费转 + 免费内再次由 3 颗 S 追加 +6 次 = 共 12 次！）
         bal_before = self.member["balance_minor"]
         self.engine.handle_set_scenario({"scenario": "retrigger"})
         st_tr, body_tr = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-rt-base", "sku": "gemfallNormalSize100Level1"})
         self.assertEqual(st_tr, 200)
         tr_data = body_tr["data"]
-        self.assertEqual(tr_data["free_spins_awarded"], 10)
+        self.assertEqual(tr_data["free_spins_awarded"], 6)
         self.assertEqual(len(tr_data["spin"]["cascades"][0]["transforms"]), 2)
         self.assertEqual(self.member["balance_minor"], bal_before - 100)
 
-        # 第一笔免费转自动触发 Retrigger (+10 次 -> initial=10, extra=10, total=20, remaining=19)
+        # 第一笔免费转自动触发 Retrigger (+6 次 -> initial=6, extra=6, total=12, remaining=11)
         st_fs1, body_fs1 = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-rt-fs-1", "sku": "free"})
         self.assertEqual(st_fs1, 200)
         fs1 = body_fs1["data"]
-        self.assertEqual(fs1["free_spins_awarded"], 10)
-        self.assertEqual(fs1["free_spin"]["initial_spins"], 10)
-        self.assertEqual(fs1["free_spin"]["extra_spins"], 10)
-        self.assertEqual(fs1["free_spin"]["total_spins"], 20)
-        self.assertEqual(fs1["free_spin"]["remaining_spins"], 19)
+        self.assertEqual(fs1["free_spins_awarded"], 6)
+        self.assertEqual(fs1["free_spin"]["initial_spins"], 6)
+        self.assertEqual(fs1["free_spin"]["extra_spins"], 6)
+        self.assertEqual(fs1["free_spin"]["total_spins"], 12)
+        self.assertEqual(fs1["free_spin"]["remaining_spins"], 11)
         self.assertEqual(fs1["spin"]["cascades"][0]["multiplier"], 2)  # 免费阶梯从 2x 起步
 
         # 模拟断线退出再 /enter 重连：完整恢复 8 项状态（含 initial_spins/extra_spins 与 last_board）
@@ -282,7 +282,7 @@ class TestMockEngine(unittest.TestCase):
         _, body_rec = self.engine.handle_enter(GEMFALL_CODE, self.member)
         rec_fs = body_rec["data"]["free_spin"]
         self.assertTrue(rec_fs["active"])
-        self.assertEqual(rec_fs["extra_spins"], 10)
+        self.assertEqual(rec_fs["extra_spins"], 6)
         self.assertIn("last_board", rec_fs)
 
         # 逐转打完剩余全部免费转（包括若随机再触发 Retrigger 也自动打完）

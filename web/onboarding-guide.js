@@ -86,7 +86,7 @@
     {
       step: 5,
       title: '免费旋转、无限追加 Retrigger 与封顶（gemfall / cruise）',
-      designer: 'gemfall 终盘 ≥3 颗 🌟S 送 10/12/14/16 次免费转（免费内阶梯翻倍 2/4/6/10 且可无限追加 +10~16 次）；cruise 终盘 ≥4 颗夺宝送 8/10/12 次且单转 2500× 封顶。免费转不扣本金，全部打完一次性入账！',
+      designer: 'gemfall 终盘 ≥3 颗 🌟S 送 6/8/10/12 次免费转（免费内阶梯翻倍 2/4/6/10 且可无限追加 +6~12 次）；cruise 终盘 ≥4 颗夺宝送 8/10/12 次且单转 2500× 封顶。免费转不扣本金，全部打完一次性入账！',
       dev: '免费转请求统一传 sku: "free"（换新 order_id），响应中 free_spin.active=true 期间 balance 不变，直到 remaining_spins=0 合并派发 total_win；gemfall 额外带 initial_spins 与 extra_spins。',
     },
     {

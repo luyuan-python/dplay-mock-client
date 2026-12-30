@@ -167,7 +167,7 @@ FALLBACK_CRUISE_CONFIG: Dict[str, Any] = {
 }
 
 FALLBACK_GEMFALL_CONFIG: Dict[str, Any] = {
-    "version": "gemfall-v2",
+    "version": "gemfall-v4.5",
     "rows": 4,
     "reels": 5,
     "symbols": [
@@ -183,79 +183,68 @@ FALLBACK_GEMFALL_CONFIG: Dict[str, Any] = {
         {"id": "S", "kind": "scatter", "name": "SCATTER"},
     ],
     "initialBoard": [
-        ["A", "B_GOLD", "W", "S", "C"],
+        ["H", "G_GOLD", "W", "S", "F"],
         ["D", "E", "F_GOLD", "G", "H"],
         ["B", "W", "A", "E", "S"],
-        ["F", "C", "D", "H", "G"],
+        ["F", "C", "D", "C", "B"],
     ],
     "rule": {
-        "version": "gemfall-rule-2",
+        "version": "gemfall-rule-4.5",
         "evaluator": "ways",
         "minMatch": 3,
         "ladder": [1, 2, 3, 5],
         "paytable": {
-            "A": {"3": 1000, "4": 3000, "5": 10000},
-            "B": {"3": 800, "4": 2500, "5": 8000},
-            "C": {"3": 600, "4": 2000, "5": 6000},
-            "D": {"3": 500, "4": 1500, "5": 5000},
-            "E": {"3": 300, "4": 1000, "5": 3000},
-            "F": {"3": 250, "4": 800, "5": 2500},
-            "G": {"3": 200, "4": 600, "5": 2000},
-            "H": {"3": 150, "4": 500, "5": 1500},
+            "A": {"3": 5000, "4": 10000, "5": 20000},
+            "B": {"3": 8000, "4": 15000, "5": 30000},
+            "C": {"3": 10000, "4": 20000, "5": 50000},
+            "D": {"3": 13000, "4": 25000, "5": 75000},
+            "E": {"3": 15000, "4": 30000, "5": 100000},
+            "F": {"3": 20000, "4": 40000, "5": 125000},
+            "G": {"3": 25000, "4": 50000, "5": 150000},
+            "H": {"3": 30000, "4": 75000, "5": 200000},
         },
     },
     "freeLadder": [2, 4, 6, 10],
     "wildWinPolicy": "max_total_pay",
-    "allowPureWild": True,
+    "allowPureWild": False,
     "gold": {
-        "rateNormal": [0, 420, 420, 420, 0],
-        "rateFree": [0, 500, 500, 500, 0],
+        "rateNormal": [0, 136, 136, 136, 0],
+        "rateFree": [0, 136, 136, 136, 0],
     },
     "freeSpins": {
         "scatterThreshold": 3,
-        "initialFreeSpins": 10,
+        "initialFreeSpins": 6,
         "extraSpinsPerScatter": 2,
-        "maxAwardPerTrigger": 16,
+        "maxAwardPerTrigger": 12,
         "allowRetrigger": True,
     },
     "bets": {
         "sizes": [
-            "0.02", "0.05", "0.10", "0.50", "0.80",
-            "1.00", "2.00", "3.00", "5.00", "10.00",
-            "20.00", "50.00", "100.00", "200.00", "500.00",
+            "1.00", "2.00", "3.00", "4.00", "5.00",
+            "6.00", "8.00", "10.00", "15.00", "20.00",
+            "25.00", "30.00", "50.00", "80.00", "100.00",
         ],
         "levels": [1],
-        "defaultSize": "0.02",
+        "defaultSize": "1.00",
         "defaultLevel": 1,
     },
-    "reelMode": "weights",
-    "weights": {
-        "base": {
-            "A": [42, 16, 26, 22, 34],
-            "B": [20, 44, 30, 28, 40],
-            "C": [64, 26, 44, 38, 52],
-            "D": [32, 70, 50, 48, 64],
-            "E": [118, 52, 82, 78, 92],
-            "F": [64, 134, 98, 96, 114],
-            "G": [176, 80, 120, 116, 136],
-            "H": [94, 192, 140, 136, 158],
-            "W": [0, 9, 10, 9, 0],
-            "S": [6, 4, 4, 6, 7],
-        },
-        "free": {
-            "A": [44, 18, 28, 24, 36],
-            "B": [22, 46, 32, 30, 42],
-            "C": [66, 28, 46, 40, 54],
-            "D": [34, 72, 52, 50, 66],
-            "E": [116, 54, 82, 78, 92],
-            "F": [66, 132, 98, 96, 112],
-            "G": [172, 82, 118, 114, 132],
-            "H": [92, 188, 136, 132, 152],
-            "W": [0, 11, 12, 11, 0],
-            "S": [5, 4, 4, 5, 6],
-        },
+    "reelMode": "strips",
+    "strips": {
+        "base": [
+            ["F", "B", "B", "D", "H", "B", "D", "F", "B", "A", "D", "H", "B", "F", "B", "D", "B", "H", "F", "B", "A", "D", "F", "B", "C", "D", "F", "B", "A", "D", "B", "B", "W", "F", "D", "B", "H", "B", "F", "A", "D", "B", "G", "B", "D", "F", "H", "B", "D", "B", "H", "F", "D", "B", "D", "F", "B", "H", "D", "B", "F", "D", "E", "B", "B", "D", "A", "F", "B", "D", "H", "F", "D", "B", "H", "D", "F", "B", "D", "B", "F", "D", "S", "B", "F", "B", "D", "S", "H", "B", "D", "F", "A", "B", "B", "D", "F", "H", "B", "D"],
+            ["C", "G", "E", "A", "S", "C", "G", "E", "A", "D", "C", "E", "A", "A", "H", "C", "E", "A", "S", "A", "E", "G", "C", "E", "A", "G", "C", "A", "E", "G", "C", "A", "E", "A", "C", "G", "F", "A", "E", "C", "A", "B", "E", "C", "A", "G", "A", "E", "C", "A", "E", "A", "C", "E", "A", "C", "E", "A", "C", "G", "A", "E", "C", "A", "G", "E", "A", "A", "C", "G", "A", "E", "A", "C", "A", "E", "A", "G", "A", "C", "W", "A", "E", "C", "A", "G", "A", "E", "C", "G", "A", "E", "A", "G", "C", "E", "A", "G", "C", "A"],
+            ["F", "H", "B", "D", "B", "F", "B", "A", "D", "F", "B", "D", "B", "A", "H", "D", "F", "B", "D", "B", "F", "S", "D", "B", "H", "F", "D", "B", "H", "W", "D", "B", "F", "B", "A", "H", "D", "B", "C", "B", "D", "F", "H", "B", "B", "D", "G", "B", "D", "B", "F", "D", "H", "B", "D", "F", "E", "B", "D", "F", "S", "B", "D", "F", "D", "B", "H", "F", "B", "D", "F", "B", "D", "B", "F", "D", "A", "B", "H", "D", "A", "F", "B", "D", "B", "H", "F", "B", "D", "B", "F", "D", "A", "B", "H", "F", "B", "D", "S", "B"],
+            ["A", "S", "A", "C", "E", "G", "A", "E", "C", "G", "A", "E", "S", "A", "C", "W", "A", "E", "G", "A", "E", "C", "A", "G", "E", "A", "C", "G", "E", "A", "C", "H", "A", "C", "E", "A", "G", "A", "C", "A", "E", "A", "F", "C", "E", "A", "A", "E", "C", "G", "A", "C", "E", "A", "C", "A", "G", "A", "C", "E", "A", "G", "C", "E", "A", "B", "G", "A", "E", "C", "A", "E", "G", "C", "E", "A", "D", "C", "E", "A", "G", "S", "C", "A", "G", "C", "E", "A", "A", "C", "G", "E", "A", "A", "C", "E", "G", "A", "C", "E"],
+            ["F", "H", "D", "B", "F", "B", "D", "G", "F", "B", "D", "S", "F", "B", "D", "E", "B", "F", "D", "H", "B", "B", "D", "A", "D", "B", "H", "F", "D", "B", "B", "F", "D", "B", "H", "W", "D", "B", "H", "B", "C", "D", "B", "H", "F", "D", "B", "H", "F", "D", "B", "A", "B", "F", "H", "D", "B", "F", "D", "B", "F", "B", "D", "A", "F", "B", "H", "D", "A", "B", "F", "B", "D", "B", "F", "B", "D", "F", "A", "B", "B", "D", "S", "H", "B", "F", "D", "B", "D", "F", "A", "B", "D", "F", "D", "B", "H", "S", "D", "B"],
+        ],
+        "free": [
+            ["D", "F", "B", "H", "D", "F", "B", "B", "D", "F", "C", "B", "D", "S", "F", "B", "D", "F", "H", "B", "A", "D", "H", "B", "D", "F", "B", "D", "H", "F", "B", "D", "A", "H", "B", "D", "F", "B", "D", "B", "F", "H", "D", "B", "A", "B", "F", "D", "B", "H", "F", "B", "D", "A", "B", "F", "D", "A", "B", "D", "F", "B", "D", "B", "F", "G", "B", "H", "D", "F", "A", "B", "D", "S", "B", "F", "B", "H", "D", "B", "W", "B", "D", "B", "F", "B", "E", "D", "F", "H", "B", "D", "F", "D", "B", "B", "D", "H", "A", "B"],
+            ["E", "A", "C", "A", "G", "E", "C", "A", "W", "C", "E", "A", "B", "C", "G", "A", "E", "D", "A", "C", "A", "E", "E", "G", "A", "C", "A", "E", "S", "C", "G", "E", "A", "C", "A", "E", "C", "A", "G", "E", "C", "A", "G", "E", "A", "C", "G", "A", "E", "C", "G", "A", "W", "H", "A", "E", "G", "C", "A", "S", "E", "A", "C", "G", "A", "E", "W", "C", "A", "E", "G", "C", "A", "E", "G", "C", "A", "A", "E", "G", "C", "A", "W", "E", "G", "A", "A", "E", "C", "A", "C", "E", "F", "A", "E", "C", "G", "A", "A", "C"],
+            ["F", "B", "B", "A", "F", "B", "D", "H", "B", "D", "F", "H", "B", "D", "E", "F", "B", "H", "D", "F", "B", "B", "S", "D", "F", "B", "B", "D", "A", "B", "D", "H", "F", "B", "D", "H", "B", "F", "B", "D", "C", "B", "F", "D", "A", "B", "F", "D", "H", "B", "F", "D", "B", "A", "F", "D", "D", "B", "A", "D", "F", "B", "A", "H", "D", "B", "B", "F", "D", "H", "S", "B", "D", "H", "F", "B", "D", "B", "F", "H", "D", "B", "B", "F", "D", "G", "B", "D", "F", "B", "D", "W", "A", "B", "D", "F", "W", "B", "H", "D"],
+            ["C", "E", "A", "G", "C", "A", "E", "G", "C", "A", "C", "E", "A", "G", "A", "E", "C", "A", "C", "A", "E", "G", "C", "A", "E", "C", "A", "E", "G", "C", "A", "E", "G", "A", "A", "C", "E", "G", "A", "S", "A", "C", "A", "E", "A", "C", "G", "E", "A", "S", "A", "C", "G", "E", "A", "A", "E", "C", "W", "A", "E", "H", "C", "A", "G", "A", "E", "A", "C", "A", "E", "C", "F", "A", "E", "G", "A", "C", "E", "G", "A", "A", "C", "D", "E", "G", "A", "A", "E", "C", "B", "A", "G", "C", "E", "A", "C", "G", "E", "A"],
+            ["B", "A", "D", "H", "F", "B", "D", "S", "F", "D", "B", "D", "H", "F", "B", "A", "D", "D", "B", "H", "A", "D", "F", "B", "H", "D", "B", "S", "F", "D", "B", "B", "F", "A", "D", "B", "B", "G", "F", "D", "B", "B", "H", "D", "F", "B", "D", "B", "A", "F", "B", "D", "H", "F", "B", "B", "D", "F", "H", "B", "F", "D", "B", "F", "A", "D", "B", "D", "F", "B", "H", "D", "B", "C", "B", "F", "D", "B", "D", "H", "B", "F", "E", "B", "D", "F", "W", "B", "D", "B", "H", "B", "F", "D", "A", "B", "B", "H", "D", "F"],
+        ],
     },
-    "limits": [{"symbol": "S", "maxPerReel": 1}],
 }
 
 
@@ -689,9 +678,9 @@ class MockEngine:
                     syms_out.append(item)
                 fs_cfg = cfg.get("freeSpins", {})
                 thresh = int(fs_cfg.get("scatterThreshold", 3))
-                init_fs = int(fs_cfg.get("initialFreeSpins", 10))
+                init_fs = int(fs_cfg.get("initialFreeSpins", 6))
                 extra_fs = int(fs_cfg.get("extraSpinsPerScatter", 2))
-                cap_fs = int(fs_cfg.get("maxAwardPerTrigger", 16))
+                cap_fs = int(fs_cfg.get("maxAwardPerTrigger", 12))
                 awards_map = {}
                 for k in range(thresh, thresh + 4):
                     raw_aw = init_fs + (k - thresh) * extra_fs
@@ -704,7 +693,7 @@ class MockEngine:
                     "ladder": list(cfg["rule"]["ladder"]),
                     "free_ladder": list(cfg.get("freeLadder", [2, 4, 6, 10])),
                     "wild_win_policy": cfg.get("wildWinPolicy", "max_total_pay"),
-                    "allow_pure_wild": bool(cfg.get("allowPureWild", True)),
+                    "allow_pure_wild": bool(cfg.get("allowPureWild", False)),
                     "gold_reels": list(cfg["gold"]["reels"]),
                     "gold_transform_to": cfg["gold"]["transformTo"],
                     "free_spin_awards": awards_map,
@@ -1610,6 +1599,7 @@ class MockEngine:
                 sym_rates.setdefault(s["id"], prob_scale)
         gold["symbolRates"] = sym_rates
         cfg["gold"] = gold
+        cfg.setdefault("weights", {})
         return cfg
 
     # ------------------------------------------------------------------
@@ -1633,11 +1623,32 @@ class MockEngine:
         normals.sort()
         return base_of, gold_of_base, normals
 
+    def _gemfall_use_weights(self, mode: str) -> bool:
+        mode_key = "free" if mode == "free" else "base"
+        w_table = (self.gemfall_cfg.get("weights") or {}).get(mode_key)
+        return bool(w_table)
+
+    def _gemfall_strips(self, mode: str) -> List[List[str]]:
+        mode_key = "free" if mode == "free" else "base"
+        return self.gemfall_cfg["strips"][mode_key]
+
+    def _gemfall_maybe_gold(self, mode: str, col: int, sym: str, rng: random.Random) -> str:
+        _, gold_of_base, _ = self._gemfall_symbol_maps()
+        gold_cfg = self.gemfall_cfg["gold"]
+        if col in gold_cfg["reels"] and sym in gold_of_base:
+            prob_scale = int(gold_cfg.get("probScale", 10000))
+            rates = gold_cfg["rateFree" if mode == "free" else "rateNormal"]
+            col_rate = int(rates[col])
+            sym_rate = int(gold_cfg.get("symbolRates", {}).get(sym, prob_scale))
+            thresh = (col_rate * sym_rate) // prob_scale
+            if thresh > 0 and rng.randrange(prob_scale) < thresh:
+                return gold_of_base[sym]
+        return sym
+
     def _gemfall_draw_cell(
         self, mode: str, col: int, existing_col_syms: List[str], rng: random.Random
     ) -> str:
         cfg = self.gemfall_cfg
-        base_of, gold_of_base, _ = self._gemfall_symbol_maps()
         w_table = cfg["weights"]["free" if mode == "free" else "base"]
         has_scatter = any(x == "S" for x in existing_col_syms)
         choices: List[Tuple[str, int]] = []
@@ -1649,25 +1660,31 @@ class MockEngine:
                 continue
             choices.append((sym, w))
         picked = weighted_pick(rng, choices)
-        gold_cfg = cfg["gold"]
-        if col in gold_cfg["reels"] and picked in gold_of_base:
-            prob_scale = int(gold_cfg.get("probScale", 10000))
-            rates = gold_cfg["rateFree" if mode == "free" else "rateNormal"]
-            col_rate = int(rates[col])
-            sym_rate = int(gold_cfg.get("symbolRates", {}).get(picked, prob_scale))
-            thresh = (col_rate * sym_rate) // prob_scale
-            if thresh > 0 and rng.randrange(prob_scale) < thresh:
-                return gold_of_base[picked]
-        return picked
+        return self._gemfall_maybe_gold(mode, col, picked, rng)
 
-    def _gemfall_preview_row(self, mode: str, key: str) -> List[str]:
-        # 进场展示和每转终盘各自独立取样，不消耗开奖随机数。
+    def _gemfall_preview_row(
+        self, mode: str, key: str, strip_cursors: Optional[List[int]] = None
+    ) -> List[str]:
+        # 进场展示和每转终盘各自独立取样，不消耗开奖随机数；轴带模式直接读取当前停点上方紧邻格。
         rng = random.Random(f"gemfall:preview:{key}")
-        return [self._gemfall_draw_cell(mode, col, [], rng) for col in range(int(self.gemfall_cfg["reels"]))]
+        cols = int(self.gemfall_cfg["reels"])
+        if self._gemfall_use_weights(mode):
+            return [self._gemfall_draw_cell(mode, col, [], rng) for col in range(cols)]
+        strips = self._gemfall_strips(mode)
+        row: List[str] = []
+        for col in range(cols):
+            strip = strips[col]
+            if strip_cursors is not None and col < len(strip_cursors):
+                sym = strip[(strip_cursors[col] - 1) % len(strip)]
+            else:
+                sym = strip[rng.randrange(len(strip))]
+            row.append(self._gemfall_maybe_gold(mode, col, sym, rng))
+        return row
 
     def _gemfall_attach_previews(self, result: Dict[str, Any], mode: str, seed: str, seq: int) -> None:
         # 只在本转算完后从终盘倒推。未补位的列沿用同一颗预备符号，金边原地转换也不消耗它。
-        preview = self._gemfall_preview_row(mode, f"{seed}:{seq}")
+        strip_cursors = result.pop("_strip_cursors", None)
+        preview = self._gemfall_preview_row(mode, f"{seed}:{seq}", strip_cursors)
         result["final"]["preview_board"] = preview.copy()
         for view, snap in zip(reversed(result["cascades_view"]), reversed(result["cascades_snap"])):
             view["preview_after"] = preview.copy()
@@ -1684,7 +1701,7 @@ class MockEngine:
         cols = int(cfg["reels"])
         min_match = int(cfg["rule"]["minMatch"])
         paytable = cfg["rule"]["paytable"]
-        allow_pure_wild = bool(cfg.get("allowPureWild", True))
+        allow_pure_wild = bool(cfg.get("allowPureWild", False))
         base_of, _, normals = self._gemfall_symbol_maps()
 
         wild_cells: List[Tuple[int, int]] = [
@@ -1772,9 +1789,9 @@ class MockEngine:
         thresh = int(fs_cfg.get("scatterThreshold", 3))
         if scatters < thresh:
             return 0
-        init_s = int(fs_cfg.get("initialFreeSpins", 10))
+        init_s = int(fs_cfg.get("initialFreeSpins", 6))
         extra_s = int(fs_cfg.get("extraSpinsPerScatter", 2))
-        cap_s = int(fs_cfg.get("maxAwardPerTrigger", 16))
+        cap_s = int(fs_cfg.get("maxAwardPerTrigger", 12))
         raw = init_s + (scatters - thresh) * extra_s
         return min(raw, cap_s) if cap_s > 0 else raw
 
@@ -1790,6 +1807,8 @@ class MockEngine:
         gold_ids = set(gold_of_base.values())
 
         scripted_fills: List[List[List[str]]] = []
+        strip_cursors: Optional[List[int]] = None
+        use_weights = self._gemfall_use_weights(mode)
         if scenario == "big_cascade":
             # 连续 4 轮消除升满阶梯 [1x -> 2x -> 3x -> 5x]（或免费 [2x -> 4x -> 6x -> 10x]），且第 4 轮含镀金转 W！
             mid_board = [
@@ -1831,7 +1850,7 @@ class MockEngine:
                 scripted_fills.append([["G"] * 4, ["C"] * (2 if gold_count == 4 else 1),
                                        ["D"], ["E"] if gold_count >= 3 else [], []])
         elif scenario == "wild_choice":
-            # (0,1)W 同时可连 A（3连1路=1000）与 B（3连2路=1600），且 C 另有不占 W 的自然 3连(600) -> W 择高绑定 B，保留 C！
+            # (0,1)W 同时可连 A（3连1路=5000）与 B（3连2路=16000），且 C 另有自然 3连(10000) -> W 择高绑定 B（16000+10000=26000 > C 2路=20000），保留自然 C！
             mid_board = [
                 ["A", "W", "A", "E", "F"],
                 ["B", "F", "B", "G", "H"],
@@ -1848,7 +1867,7 @@ class MockEngine:
                 ["C", "G", "C", "G", "C"],
                 ["D", "H", "D", "H", "S"],
             ]
-        else:
+        elif use_weights:
             mid_board = [["" for _ in range(cols)] for _ in range(rows)]
             for c in range(cols):
                 col_syms: List[str] = []
@@ -1856,6 +1875,19 @@ class MockEngine:
                     sym = self._gemfall_draw_cell(mode, c, col_syms, self._rng)
                     col_syms.append(sym)
                     mid_board[r][c] = sym
+        else:
+            strips = self._gemfall_strips(mode)
+            strip_cursors = []
+            mid_board = [["" for _ in range(cols)] for _ in range(rows)]
+            for c in range(cols):
+                strip = strips[c]
+                stop = self._rng.randrange(len(strip))
+                strip_cursors.append(stop)
+                for r in range(rows):
+                    mid_board[r][c] = strip[(stop + r) % len(strip)]
+            for c in range(cols):
+                for r in range(rows):
+                    mid_board[r][c] = self._gemfall_maybe_gold(mode, c, mid_board[r][c], self._rng)
 
         initial_mid = copy.deepcopy(mid_board)
         cascades_view: List[Dict[str, Any]] = []
@@ -1925,10 +1957,22 @@ class MockEngine:
                 new_syms: List[str] = []
                 if script_step is not None and col < len(script_step) and len(script_step[col]) == missing:
                     new_syms = list(script_step[col])
-                else:
+                elif use_weights:
                     for _ in range(missing):
                         ns = self._gemfall_draw_cell(mode, col, existing_syms + new_syms, self._rng)
                         new_syms.append(ns)
+                elif missing > 0:
+                    strips = self._gemfall_strips(mode)
+                    if strip_cursors is None:
+                        strip_cursors = [self._rng.randrange(len(s)) for s in strips]
+                    strip = strips[col]
+                    cur = strip_cursors[col]
+                    raw_syms = [""] * missing
+                    for k in range(missing - 1, -1, -1):
+                        cur = (cur - 1) % len(strip)
+                        raw_syms[k] = strip[cur]
+                    strip_cursors[col] = cur
+                    new_syms = [self._gemfall_maybe_gold(mode, col, s, self._rng) for s in raw_syms]
 
                 for idx_new, sym in enumerate(new_syms):
                     mid_board[idx_new][col] = sym
@@ -1966,7 +2010,7 @@ class MockEngine:
             })
 
         scatters = sum(1 for r in range(rows) for c in range(cols) if mid_board[r][c] == "S")
-        return {
+        out: Dict[str, Any] = {
             "initial": {"mid_board": initial_mid},
             "final": {"mid_board": copy.deepcopy(mid_board)},
             "cascades_view": cascades_view,
@@ -1975,6 +2019,9 @@ class MockEngine:
             "win_coins": acc_win_coins,
             "scatters": scatters,
         }
+        if strip_cursors is not None:
+            out["_strip_cursors"] = strip_cursors
+        return out
 
     def _spin_gemfall(self, member: Dict[str, Any], client_order_id: str, sku_code: str) -> Tuple[int, Dict[str, Any]]:
         mid = member["member_id"]

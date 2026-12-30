@@ -204,11 +204,11 @@
           title: '第 3 幕 · 同轮多百搭统一变同一种！遍历 A~H 选整轮最高总返奖',
           badge: '百搭策略',
           plainText:
-            '同一轮存在 1 颗或多颗 🌈 百搭 W 时，所有 W 只能统一替代同一种普通宝石（严禁一颗替 A、另一颗替 B）！系统先算自然中奖，再遍历全部 W 统一替代 A~H 的 8 种方案，选整轮总返奖最高者（如蓝宝 B 2 路=1600 > 红宝 A 1 路=1000，平局取 A<B<...<H）；没借用 W 的自然 3 连（如绿晶 C）照常独立发奖！',
+            '同一轮存在 1 颗或多颗 🌈 百搭 W 时，所有 W 只能统一替代同一种普通宝石（严禁一颗替 A、另一颗替 B）！系统先算自然中奖，再遍历全部 W 统一替代 A~H 的 8 种方案，选整轮总返奖最高者（如蓝宝 B 2 路=16000 > 红宝 A 1 路=5000，平局取 A<B<...<H）；没借用 W 的自然 3 连（如绿晶 C=10000）照常独立发奖！',
           devMapping: [
             { field: 'rules.wild_win_policy', desc: '"max_total_pay"：同轮所有 W 统一替代整轮总返奖最高的 1 种符号，平局取小 ID' },
             { field: 'cascades[i].wild_assignments', desc: '显式输出 [{cell:{row:0,col:1}, as:"B"}]，前端直接据此播连线动画' },
-            { field: 'rules.allow_pure_wild = true', desc: '纯 W 连续 3~5 列时，仅按最高赔率红宝 A 独立结算 1 次' },
+            { field: 'rules.allow_pure_wild = false', desc: '连续段内必须包含至少 1 颗真实目标宝石（含镀金）；候选有效时全百搭子路径也计入路数' },
           ],
           stageKind: 'gemfall_wild_policy',
         },
@@ -235,7 +235,7 @@
           title: '第 5 幕 · 免费局阶梯翻倍 [2,4,6,10] & 无上限 Retrigger 追加',
           badge: '免费与倍增',
           plainText:
-            '连消停盘后，场上共有 3 / 4 / 5 / 6+ 颗 🌟夺宝 S（只数终盘主盘的 S，W 不计入）即送 10 / 12 / 14 / 16 次免费旋转。进入免费局后连消倍率阶梯直接从 [×1,×2,×3,×5] 翻倍升级为 [×2,×4,×6,×10]！免费期间某转停盘若再次凑满 ≥3 颗 S，继续追加 +10~+16 次，无上限累加，全部打完一次性派彩入账！',
+            '连消停盘后，场上共有 3 / 4 / 5 / 6+ 颗 🌟夺宝 S（只数终盘主盘的 S，W 不计入）即送 6 / 8 / 10 / 12 次免费旋转。进入免费局后连消倍率阶梯直接从 [×1,×2,×3,×5] 翻倍升级为 [×2,×4,×6,×10]！免费期间某转停盘若再次凑满 ≥3 颗 S，继续追加 +6~+12 次，无上限累加，全部打完一次性派彩入账！',
           devMapping: [
             { field: 'rules.ladder / free_ladder', desc: '主游戏 [1, 2, 3, 5] vs 免费模式 [2, 4, 6, 10]（第 4+ 轮封顶 ×5 / ×10）' },
             { field: 'initial_spins + extra_spins', desc: 'free_spin 显式拆分初始赠送与累计追加次数，总和恒等于 total_spins' },
@@ -866,8 +866,8 @@
 
   function renderGemfallWaysOrderStage(phase) {
     const items = [
-      { rank: 1, icon: '🌸', name: '粉钻玫瑰 G', streak: '3连 · 2路', odds: 200, mult: 2, pay: '0.08', cls: 'gf-sym-G' },
-      { rank: 2, icon: '♦️', name: '绯红宝石 A', streak: '3连 · 1路', odds: 1000, mult: 2, pay: '0.20', cls: 'gf-sym-A' },
+      { rank: 1, icon: '♦️', name: '绯红宝石 A', streak: '3连 · 2路', odds: 5000, mult: 2, pay: '2.00', cls: 'gf-sym-A' },
+      { rank: 2, icon: '🌸', name: '粉钻玫瑰 G', streak: '3连 · 1路', odds: 25000, mult: 2, pay: '5.00', cls: 'gf-sym-G' },
     ];
     return `
       <div class="rg-col-stack">
@@ -887,8 +887,8 @@
           }).join('')}
         </div>
         <div class="rg-formula-bar">
-          <div>① 排序规则：<code>odds=200 (G) &lt; odds=1000 (A)</code> → <b>wins[0] 必为粉钻 G，wins[1] 必为红宝 A</b>（从小到大依次消除）。</div>
-          <div style="color:#6ee7b7;margin-top:4px;">② 本轮小计：<code>cascades[i].win = 0.08 + 0.20 = +0.28 SC</code>（每项已在 floor 内乘过 ×2，绝不二次再乘！）。</div>
+          <div>① 排序规则：<code>odds=5000 (A) &lt; odds=25000 (G)</code> → <b>wins[0] 必为红宝 A，wins[1] 必为粉钻 G</b>（从小到大依次消除）。</div>
+          <div style="color:#6ee7b7;margin-top:4px;">② 本轮小计：<code>cascades[i].win = 2.00 + 5.00 = +7.00 SC</code>（每项已在 floor 内乘过 ×2，绝不二次再乘！）。</div>
         </div>
       </div>`;
   }
@@ -924,7 +924,7 @@
         </div>
         <div class="rg-formula-bar">
           ${phase === 0 ? '<div>问题：(0,1) 只有 1 颗 🌈W，既能帮 ♦️红宝 A 凑 3 连，也能帮 🔷蓝宝 B 凑 3 连，归谁？</div>' : ''}
-          ${phase === 1 ? '<div class="rg-mono-sky">比总赔付：帮 ♦️A = 1×1×1 路 × 1000 = <b>1000</b> vs 帮 🔷B = 2×1×1 路 × 800 = <b>1600</b> → <b>1600 更高！</b></div>' : ''}
+          ${phase === 1 ? '<div class="rg-mono-sky">比总赔付：帮 ♦️A = 1×1×1 路 × 5000 + C(10000) = <b>15000</b> vs 帮 🔷B = 2×1×1 路 × 8000 + C(10000) = <b>26000</b> → <b>26000 更高！</b></div>' : ''}
           ${phase === 2 ? '<div>排他裁决：<code>wild_assignments = [{cell:(0,1), as:"B"}]</code>（若总分打平则按 <code>A&lt;B&lt;...&lt;H</code> 取较小 ID）！</div>' : ''}
           ${phase === 3 ? '<div style="color:#6ee7b7;">独立并存：第 4 行 💚绿晶 C 完全没用到这颗 W，自然 3 连照常独立结算！</div>' : ''}
         </div>
@@ -988,8 +988,8 @@
       <div class="rg-col-stack">
         <div class="rg-grid2">
           <div class="rg-step-card${phase === 0 ? ' active rg-anim-pop' : ''}">
-            <div class="rg-gold-bold">① 夺宝触发档位（6+ 封顶 16 次）</div>
-            <div style="margin-top:4px;font-family:ui-monospace,monospace;">3颗🌟→10次 · 4颗🌟→12次 · 5颗🌟→14次 · 6+颗🌟→16次</div>
+            <div class="rg-gold-bold">① 夺宝触发档位（6+ 封顶 12 次）</div>
+            <div style="margin-top:4px;font-family:ui-monospace,monospace;">3颗🌟→6次 · 4颗🌟→8次 · 5颗🌟→10次 · 6+颗🌟→12次</div>
           </div>
           <div class="rg-step-card purple${phase === 1 ? ' active rg-anim-pop' : ''}">
             <div class="rg-gold-bold">② 免费模式阶梯直接 ×2 翻倍</div>
@@ -1001,8 +1001,8 @@
           <div class="rg-step-card purple${phase === 2 ? ' active rg-anim-pop' : ''}">
             <div class="rg-gold-bold">③ 免费内无上限 Retrigger 追加</div>
             <div style="margin-top:4px;font-family:ui-monospace,monospace;">
-              initial_spins(10) + extra_spins(+10) = total_spins(20)<br/>
-              压哨最后 1 转命中：remaining = 1 − 1 + 10 = 10（无缝续命）
+              initial_spins(6) + extra_spins(+6) = total_spins(12)<br/>
+              压哨最后 1 转命中：remaining = 1 − 1 + 6 = 6（无缝续命）
             </div>
           </div>
           <div class="rg-step-card${phase === 3 ? ' active rg-anim-pop' : ''}">

@@ -713,7 +713,7 @@
         {
           kind: 'settle',
           title: '⑤ 终盘对账 & 夺宝计数',
-          caption: `本轮落定后主盘有 ${scCount} 颗 🌟夺宝 S${settleBoard.previewBoard.length ? '，预备行的 S 不计入' : ''}${scAward > 0 ? `（若停盘可获 ${scAward} 次免费旋转）` : '（停盘满 3/4/5/6+ 颗送 10/12/14/16 次免费转）'}`,
+          caption: `本轮落定后主盘有 ${scCount} 颗 🌟夺宝 S${settleBoard.previewBoard.length ? '，预备行的 S 不计入' : ''}${scAward > 0 ? `（若停盘可获 ${scAward} 次免费旋转）` : '（停盘满 3/4/5/6+ 颗送 6/8/10/12 次免费转）'}`,
           board: settleBoard,
           mainHighlight: emptyMain,
           topHighlight: emptyTop,
@@ -1171,7 +1171,7 @@
           return;
         }
         const ruleTail = isGf
-          ? '从第 1 列起连续命中 3~5 列按路计奖；第 2/3/4 列每个中奖金边按本轮 transforms 转换一次；单格 🌈W 排他择高绑定；终盘 3/4/5/6+ 颗 🌟S 送 10/12/14/16 次免费转（免费内可无限追加）。'
+          ? '从第 1 列起连续命中 3~5 列按路计奖；第 2/3/4 列每个中奖金边按本轮 transforms 转换一次；同轮 🌈W 统一择高绑定；终盘 3/4/5/6+ 颗 🌟S 送 6/8/10/12 次免费转（免费内可无限追加）。'
           : (hasTopBoard
             ? '从第 1 列起相邻列连续命中即奖，顶部横轴计入第 2～5 列，⚓ 百搭替代普通符号。'
             : '从第 1 列起相邻列连续命中即奖（不要求同行），终盘 ≥4 个 🌟 夺宝触发免费旋转。');
