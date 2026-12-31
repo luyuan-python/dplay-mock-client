@@ -404,7 +404,11 @@ def cmd_demo(client: DPlayClient, args: argparse.Namespace) -> int:
         "selected_sku": sku_code,
     }
     report["spins"] = spins_output
-    report["history_count"] = len(hist_res["body"].get("data", {}).get("items", []))
+    history_items = hist_res["body"].get("data", {}).get("items", [])
+    report["history_count"] = len(history_items)
+    report["has_free_spins"] = next(
+        (item.get("has_free_spins") for item in history_items if item["order_id"] == last_order_id), None
+    )
     report["detail_turns"] = len(detail_res["body"].get("data", {}).get("details", []))
     report["leave_ok"] = leave_res["status"] == 200 and leave_res["body"].get("code") == "ok"
 
@@ -425,7 +429,8 @@ def cmd_demo(client: DPlayClient, args: argparse.Namespace) -> int:
         print(explain_spin_plain(item["data"], sku_obj["total"]))
         if item["contract_errors"]:
             print(f"  ⚠️ 契约检查告警：{item['contract_errors']}")
-    print(f"5. 历史记录：已查到 {report['history_count']} 条已结算注单")
+    free_label = " · 本单含免费转（FREE），只扣主转本金" if report["has_free_spins"] is True else ""
+    print(f"5. 历史记录：已查到 {report['history_count']} 条已结算注单{free_label}")
     print(f"6. 整局明细：单号 {last_order_id} 共 {report['detail_turns']} 条单转快照（含消除前/补位后盘面）")
     print(f"7. 退出游戏：{'✅ 正常退出（不退账号、不丢状态）' if report['leave_ok'] else '❌ 失败'}")
     print("=" * 68)

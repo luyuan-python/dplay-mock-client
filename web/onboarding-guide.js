@@ -92,8 +92,8 @@
     {
       step: 6,
       title: '查历史记录与单局复盘',
-      designer: '查看打过的每一笔已结算注单，点开能看到每转每轮的盘面、哪几条路中了奖、钱怎么算的、余额怎么变的。',
-      dev: 'GET /api/game/history（支持 start_time/end_time 秒级时间戳、游标分页与 include_summary=1）+ GET /api/bet/detail?order_id=<带前缀父单号 R1-.../C1-...>。',
+      designer: '单号旁的 FREE 表示本单含免费转，只扣一次主转本金。点开回放可逐转核对盘面、中奖路径、奖金与余额。',
+      dev: 'GET /api/game/history 支持 start_time/end_time 秒级时间戳、游标分页和 include_summary=1。data.items[].has_free_spins 为 true 时显示 FREE。按父单号查 GET /api/bet/detail?order_id=<父单号>，逐转核对 details[].settlement_type 是否为 free。'
     },
     {
       step: 7,
@@ -367,7 +367,7 @@
         tone: 'ok',
         title: `📜 注单历史列表加载成功（返回 ${cnt} 笔已结算单）`,
         plain: `下一页游标 next_cursor=${d?.next_cursor ?? 0}（0 表示无更多页）${d?.summary?.length ? `，附带 ${d.summary.length} 组汇总统计` : ''}。`,
-        action: '👉 注意：进行中的免费局要等全部免费转打完结单后才会出现在历史列表里。',
+        action: '👉 免费转结束后整单才进入历史。单号旁的 FREE 表示本单含免费转，只有主转扣本金。',
       };
     }
     if (path === '/api/bet/detail') {
