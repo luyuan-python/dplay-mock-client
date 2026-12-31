@@ -353,6 +353,12 @@
       return checks;
     }
     ok('统一外壳 code/msg/timestamp', typeof json.code === 'string' && typeof json.msg === 'string' && typeof json.timestamp === 'number', `code="${json.code}", timestamp=${json.timestamp}`);
+    if (status === 200 && json.code === 'ok' && path === '/api/game/history' && Array.isArray(json.data?.items)) {
+      const items = json.data.items;
+      const invalid = items.filter(o => typeof o.has_free_spins !== 'boolean').length;
+      ok('历史列表 has_free_spins 为布尔值', invalid === 0,
+        invalid ? `${invalid} 单缺少标记或类型错误，无法判断是否含免费转` : `本页 ${items.filter(o => o.has_free_spins).length} 单含免费转`);
+    }
     if (status === 200 && json.code === 'ok' && path.endsWith('/spin') && json.data) {
       const d = json.data;
       const gemfallMode = isGemfallGame(d.game_code || path);
@@ -2240,8 +2246,11 @@
       const net = parseMinor(o.win) - parseMinor(o.bet_amount);
       const t = o.created_at ? new Date(o.created_at).toLocaleString() : '-';
       const isGf = isGemfallGame(o.game_code || o.game_name);
+      const freeBadge = o.has_free_spins === true
+        ? '<span class="pill pill-red" title="本单含免费转，仅主转扣本金，免费转不另扣费">FREE</span> '
+        : '';
       return `<tr>
-        <td><code>${escHtml(o.order_id)}</code></td>
+        <td>${freeBadge}<code>${escHtml(o.order_id)}</code></td>
         <td>${escHtml(o.game_name)} (#${o.game_id})</td>
         <td>${escHtml(o.bet_amount)}</td>
         <td><strong>${escHtml(o.win)}</strong></td>
@@ -3360,6 +3369,7 @@
     await refreshLobbyAndAccount();
     await enterGame(state.currentGame);
     await loadHistory(true);
+    if (window.location.hash === '#history') $('history').scrollIntoView({ block: 'center' });
   }
 
   init();

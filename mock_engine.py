@@ -2418,8 +2418,15 @@ class MockEngine:
             has_more = len(filtered) > limit
             next_cursor = page[-1]["_seq_id"] if (has_more and page) else 0
 
+            # 标记只加到当前页的副本上。免费转即使没有中奖，也算入该单。
+            items = [self._public_order(o) for o in page]
+            for item in items:
+                item["has_free_spins"] = any(
+                    detail["settlement_type"] == "free"
+                    for detail in self.details_by_order.get(item["order_id"], [])
+                )
             data: Dict[str, Any] = {
-                "items": [self._public_order(o) for o in page],
+                "items": items,
                 "next_cursor": next_cursor,
             }
             if summary_list is not None:

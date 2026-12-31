@@ -66,6 +66,8 @@ class TestMockEngine(unittest.TestCase):
         self.assertTrue(d["free_spin"]["active"])
         # 触发免费局时只扣 1.00 本金，暂不派主转奖金
         self.assertEqual(self.member["balance_minor"], bal_start - 100)
+        _, pending = self.engine.handle_history(self.member, {})
+        self.assertEqual(pending["data"]["items"], [])
 
         # 模拟退出再重连 /enter，应完整恢复免费局现场与 last_board
         st_l, _ = self.engine.handle_leave(CRUISE_CODE, self.member)
@@ -96,9 +98,18 @@ class TestMockEngine(unittest.TestCase):
         total_win_minor = parse_minor(last_reply["free_spin"]["total_win"])
         self.assertEqual(self.member["balance_minor"], bal_start - 100 + total_win_minor)
 
+        # 多次免费转只占一行，汇总只计一次主转本金。
+        _, history = self.engine.handle_history(self.member, {"include_summary": ["1"]})
+        item, = history["data"]["items"]
+        self.assertEqual(item["order_id"], d["order_id"])
+        self.assertIs(item["has_free_spins"], True)
+        self.assertEqual(history["data"]["summary"][0]["count"], 1)
+        self.assertEqual(history["data"]["summary"][0]["bet_minor"], "100")
+
         # 整局明细应包含 1 + awarded 条单转快照，且包含投注前/结算后余额字段
         st_det, body_det = self.engine.handle_bet_detail(self.member, {"order_id": [d["order_id"]]})
         self.assertEqual(st_det, 200)
+        self.assertNotIn("has_free_spins", body_det["data"]["order"])
         details = body_det["data"]["details"]
         self.assertEqual(len(details), 1 + awarded)
         self.assertIn("balanceBefore", details[0]["snapshot"])
@@ -126,6 +137,7 @@ class TestMockEngine(unittest.TestCase):
         order_id = body["data"]["order_id"]
         _, history = self.engine.handle_history(self.member, {"game_id": ["15"], "include_summary": ["1"]})
         self.assertEqual([(o["game_id"], o["order_id"]) for o in history["data"]["items"]], [(15, order_id)])
+        self.assertIs(history["data"]["items"][0]["has_free_spins"], False)
         self.assertEqual(history["data"]["summary"][0]["game_id"], 15)
         _, old = self.engine.handle_history(self.member, {"game_id": ["12"]})
         self.assertEqual(old["data"]["items"], [])
@@ -305,6 +317,9 @@ class TestMockEngine(unittest.TestCase):
         st_post, body_post = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": last_fs_oid, "sku": "free"})
         self.assertEqual(st_post, 200)
         self.assertEqual(body_post["data"], cur)
+        _, history = self.engine.handle_history(self.member, {"limit": ["1"]})
+        self.assertEqual(history["data"]["items"][0]["order_id"], tr_data["order_id"])
+        self.assertIs(history["data"]["items"][0]["has_free_spins"], True)
 
 
 class TestHTTPServerAndCLI(unittest.TestCase):
@@ -389,6 +404,8 @@ class TestHTTPServerAndCLI(unittest.TestCase):
         ):
             r = subprocess.run([sys.executable, cli, *sub], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, msg=f"CLI failed for {sub}: {r.stdout}\n{r.stderr}")
+            if "free_spin" in sub or "retrigger" in sub:
+                self.assertIn("本单含免费转（FREE）", r.stdout)
 
     def test_frontend_js_syntax_and_gemfall_5beat_replay_logic(self) -> None:
         node_bin = shutil.which("node")
@@ -472,6 +489,7 @@ if (cruiseFrames.length !== 4) throw new Error('expected 4 beats for cruise, got
 
 if (rg.RULE_GUIDE_GAMES.gemfall.scenes.length !== 5) throw new Error('expected 5 rule guide scenes for gemfall');
 if (!ji.lookupFieldMeaning('transforms', 'data.spin.cascades[0].transforms')) throw new Error('missing transforms doc');
+if (!ji.lookupFieldMeaning('has_free_spins', 'data.items[0].has_free_spins')) throw new Error('missing has_free_spins doc');
 if (!ji.lookupFieldMeaning('wild_assignments', 'data.spin.cascades[0].wild_assignments')) throw new Error('missing wild_assignments doc');
 
 // 3) 校验主盘面 buildReplayFrames 一步步分解帧：initial -> hit -> vanish -> move -> place -> final

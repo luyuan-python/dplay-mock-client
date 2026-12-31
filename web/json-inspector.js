@@ -234,6 +234,7 @@
     summary: '按游戏+币种分组的统计汇总数组（请求传 include_summary=1 时返回）',
     game_id: '游戏数字编号（10=voyage 远航连消，11=cruise 邮轮连消，15=gemfall 宝石狂潮）',
     bet_type: '下注业务类型（连消玩法为 "spin"）',
+    has_free_spins: '本单是否含免费转。true 时单号旁显示 FREE，false 时不显示。只要明细中有 settlement_type 为 free 的转就算，零奖也算，只有主转扣本金。',
     bet_amount: '该注单实际扣除的投注本金（两位小数字符串；免费局仅主转扣 1 次）',
     created_at: '注单受理/创建时间（RFC3339 UTC 字符串，前端按本地时区展示）',
     settled_at: '注单最终结算完成时间（RFC3339 UTC 字符串）',
