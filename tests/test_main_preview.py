@@ -23,7 +23,7 @@ class TestMainPreview(unittest.TestCase):
             engine.handle_set_scenario({"scenario": scenario})
             status, reply = engine.handle_spin(GEMFALL_CODE, member, {
                 "order_id": "main-preview-" + scenario,
-                "sku": "free" if engine.gemfall_free_spins else "gemfallNormalSize100Level1",
+                "sku": "free" if engine.gemfall_free_spins else "gemfallNormalSize10000Level1",
             })
             self.assertEqual(200, status)
             replies.append(reply)
@@ -79,6 +79,7 @@ const document = {
   }
 };
 const window = {};
+new Function('window', fs.readFileSync('web/money.js', 'utf8'))(window);
 const app = fs.readFileSync('web/app.js', 'utf8').replace(
   '  init();', '  Object.assign(window, {state, renderCurrentFrame, runContractAssertions});'
 );

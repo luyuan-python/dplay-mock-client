@@ -29,7 +29,9 @@ VOYAGE_CODE = "casual-cascade-voyage"
 CRUISE_CODE = "casual-cascade-cruise"
 GEMFALL_CODE = "casual-cascade-gemfall"
 GEMFALL_ID = 15
-GEMFALL_SNAPSHOT_VERSION = 2
+PAYOUT_SNAPSHOT_VERSION = 3  # 邮轮和宝石狂潮从第 3 版起逐项取整到万分位
+MONEY_UNIT = 10_000
+MAX_MINOR = (1 << 63) - 1
 
 FALLBACK_VOYAGE_CONFIG: Dict[str, Any] = {
     "version": "voyage-config-1",
@@ -257,22 +259,21 @@ def now_rfc3339() -> str:
 
 
 def parse_minor(amount_str: str) -> int:
-    """将 '20.00' 转为分整数 2000，禁止浮点误差。"""
-    s = amount_str.strip()
-    if not re.match(r"^\d+(\.\d{1,2})?$", s):
+    """按十进制文本解析成万分位整数，拒绝超精度和 int64 越界。"""
+    if not re.fullmatch(r"-?[0-9]+(?:\.[0-9]{1,4})?", amount_str):
         raise ValueError(f"invalid amount: {amount_str}")
-    if "." in s:
-        whole, frac = s.split(".", 1)
-        frac = frac.ljust(2, "0")
-    else:
-        whole, frac = s, "00"
-    return int(whole) * 100 + int(frac)
+    whole, _, fraction = amount_str.partition(".")
+    minor = int(whole + fraction.ljust(4, "0"))
+    if not -MAX_MINOR - 1 <= minor <= MAX_MINOR:
+        raise ValueError("amount exceeds int64 range")
+    return minor
 
 
 def format_minor(minor: int) -> str:
     sign = "-" if minor < 0 else ""
-    v = abs(minor)
-    return f"{sign}{v // 100}.{v % 100:02d}"
+    whole, fraction = divmod(abs(minor), MONEY_UNIT)
+    digits = f"{fraction:04d}".rstrip("0").ljust(2, "0")
+    return f"{sign}{whole}.{digits}"
 
 
 def load_game_config(rel_path: str, fallback: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
@@ -353,11 +354,11 @@ class MockEngine:
     def reset_state(self) -> None:
         with self._lock:
             self.members: Dict[int, Dict[str, Any]] = {
-                1: {"member_id": 1, "member": "demo001", "merchant": "demo", "currency": "SC", "balance_minor": 1000000, "status": "active", "password": "demo-password"},
-                2: {"member_id": 2, "member": "demo002", "merchant": "demo", "currency": "SC", "balance_minor": 1000000, "status": "active", "password": "demo-password"},
-                3: {"member_id": 3, "member": "demo003", "merchant": "demo", "currency": "SC", "balance_minor": 1000000, "status": "active", "password": "demo-password"},
-                4: {"member_id": 4, "member": "poor001", "merchant": "demo", "currency": "SC", "balance_minor": 1000, "status": "active", "password": "demo-password"},
-                5: {"member_id": 5, "member": "gold001", "merchant": "demo", "currency": "GC", "balance_minor": 1000000, "status": "active", "password": "demo-password"},
+                1: {"member_id": 1, "member": "demo001", "merchant": "demo", "currency": "SC", "balance_minor": 10_000 * MONEY_UNIT, "status": "active", "password": "demo-password"},
+                2: {"member_id": 2, "member": "demo002", "merchant": "demo", "currency": "SC", "balance_minor": 10_000 * MONEY_UNIT, "status": "active", "password": "demo-password"},
+                3: {"member_id": 3, "member": "demo003", "merchant": "demo", "currency": "SC", "balance_minor": 10_000 * MONEY_UNIT, "status": "active", "password": "demo-password"},
+                4: {"member_id": 4, "member": "poor001", "merchant": "demo", "currency": "SC", "balance_minor": 10 * MONEY_UNIT, "status": "active", "password": "demo-password"},
+                5: {"member_id": 5, "member": "gold001", "merchant": "demo", "currency": "GC", "balance_minor": 10_000 * MONEY_UNIT, "status": "active", "password": "demo-password"},
             }
             self.tokens: Dict[str, int] = {
                 "demo-token-001": 1,
@@ -490,7 +491,7 @@ class MockEngine:
                 "member": member_name,
                 "merchant": merchant,
                 "currency": currency,
-                "balance_minor": 1000000,
+                "balance_minor": 10_000 * MONEY_UNIT,
                 "status": "active",
             }
             return self.ok({
@@ -531,6 +532,8 @@ class MockEngine:
                 if amount_minor <= 0:
                     return self.fail(400, "bad_request", "变动金额必须大于 0")
                 if action == "add":
+                    if member["balance_minor"] > MAX_MINOR - amount_minor:
+                        return self.fail(400, "bad_request", "余额超出范围")
                     member["balance_minor"] += amount_minor
                 elif action == "del":
                     if member["balance_minor"] < amount_minor:
@@ -557,6 +560,8 @@ class MockEngine:
             if not m:
                 return self.fail(404, "not_found", "会员不存在")
             if req_id not in self.add_requests:
+                if amount_minor <= 0 or m["balance_minor"] > MAX_MINOR - amount_minor:
+                    return self.fail(400, "invalid_request", "变动金额必须大于 0 且余额不能超出范围")
                 m["balance_minor"] += amount_minor
                 self.add_requests[req_id] = m["balance_minor"]
             return self.ok({
@@ -988,7 +993,10 @@ class MockEngine:
 
         # 账务结算
         balance_before_minor = member["balance_minor"]
-        member["balance_minor"] = member["balance_minor"] - bet_minor + total_win_minor
+        new_balance = balance_before_minor - bet_minor + total_win_minor
+        if new_balance > MAX_MINOR:
+            return self.fail(400, "bad_request", "结算后余额超出范围")
+        member["balance_minor"] = new_balance
         server_order_id = f"R{member['member_id']}-{client_order_id}"
         ts_str = now_rfc3339()
         order_seq_id = self.next_order_seq
@@ -1181,7 +1189,7 @@ class MockEngine:
 
             if acc_win_minor + step_minor_raw >= cap_minor or acc_win_coins + step_coins_raw >= max_win_units:
                 # 触发 2500x 单转封顶停盘：裁切本轮奖金，不消除、不补落，保留停盘盘面
-                remain_minor = max(0, cap_minor - acc_win_minor)
+                remain_minor = min(step_minor_raw, max(0, cap_minor - acc_win_minor))
                 remain_coins = max(0, max_win_units - acc_win_coins)
                 acc_win_minor += remain_minor
                 acc_win_coins += remain_coins
@@ -1304,14 +1312,16 @@ class MockEngine:
             bet_minor = parse_minor(sku_obj["total"])
             res = self._cruise_run_single_spin("free", bet_minor, scenario)
 
+            total_win_minor = active_fs["base_win_minor"] + active_fs["free_win_minor"] + res["win_minor"]
+            is_last = active_fs["remaining_spins"] == 1
+            if total_win_minor > MAX_MINOR or (is_last and member["balance_minor"] + total_win_minor > MAX_MINOR):
+                return self.fail(400, "bad_request", "免费局奖金或结算后余额超出范围")
+
             active_fs["completed_spins"] += 1
             active_fs["remaining_spins"] -= 1
             active_fs["free_win_minor"] += res["win_minor"]
             active_fs["last_board"] = res["final"]
             seq = 1 + active_fs["completed_spins"]
-            is_last = active_fs["remaining_spins"] == 0
-            total_win_minor = active_fs["base_win_minor"] + active_fs["free_win_minor"]
-
             balance_before_minor = member["balance_minor"]
             if is_last:
                 member["balance_minor"] += total_win_minor
@@ -1350,7 +1360,7 @@ class MockEngine:
             self.details_by_order[active_fs["order_id"]].append({
                 "seq": seq,
                 "snapshot_type": "cascade",
-                "snapshot_version": 1,
+                "snapshot_version": PAYOUT_SNAPSHOT_VERSION,
                 "config_version": self.cruise_cfg["version"],
                 "settlement_type": "free",
                 "win": format_minor(res["win_minor"]),
@@ -1429,6 +1439,9 @@ class MockEngine:
         awarded = 0
         if res["scatters"] >= threshold:
             awarded = int(fs_cfg.get("initialFreeSpins", 8)) + (res["scatters"] - threshold) * int(fs_cfg.get("extraSpinsPerScatter", 2))
+
+        if awarded == 0 and member["balance_minor"] - bet_minor + res["win_minor"] > MAX_MINOR:
+            return self.fail(400, "bad_request", "结算后余额超出范围")
 
         server_order_id = f"C{member['member_id']}-{client_order_id}"
         seed_str = str(self._rng.getrandbits(64))
@@ -1551,7 +1564,7 @@ class MockEngine:
         self.details_by_order[server_order_id] = [{
             "seq": 1,
             "snapshot_type": "cascade",
-            "snapshot_version": 1,
+            "snapshot_version": PAYOUT_SNAPSHOT_VERSION,
             "config_version": self.cruise_cfg["version"],
             "settlement_type": "draw",
             "win": format_minor(res["win_minor"]),
@@ -2054,15 +2067,17 @@ class MockEngine:
             seq = 2 + active_fs["completed_spins"]  # 主转占第 1 笔，本次免费转尚未累加。
             self._gemfall_attach_previews(res, "free", active_fs["seed"], seq)
 
+            total_win_minor = active_fs["base_win_minor"] + active_fs["free_win_minor"] + res["win_minor"]
+            is_last = active_fs["remaining_spins"] == 1 and retrigger == 0
+            if total_win_minor > MAX_MINOR or (is_last and member["balance_minor"] + total_win_minor > MAX_MINOR):
+                return self.fail(400, "bad_request", "免费局奖金或结算后余额超出范围")
+
             active_fs["extra_spins"] += retrigger
             active_fs["total_spins"] = active_fs["initial_spins"] + active_fs["extra_spins"]
             active_fs["completed_spins"] += 1
             active_fs["remaining_spins"] = active_fs["remaining_spins"] - 1 + retrigger
             active_fs["free_win_minor"] += res["win_minor"]
             active_fs["last_board"] = res["final"]
-
-            is_last = active_fs["remaining_spins"] == 0
-            total_win_minor = active_fs["base_win_minor"] + active_fs["free_win_minor"]
 
             balance_before_minor = member["balance_minor"]
             if is_last:
@@ -2151,7 +2166,7 @@ class MockEngine:
             self.details_by_order[active_fs["order_id"]].append({
                 "seq": seq,
                 "snapshot_type": "cascade",
-                "snapshot_version": GEMFALL_SNAPSHOT_VERSION,
+                "snapshot_version": PAYOUT_SNAPSHOT_VERSION,
                 "config_version": self.gemfall_cfg["version"],
                 "settlement_type": "free",
                 "win": format_minor(res["win_minor"]),
@@ -2191,6 +2206,9 @@ class MockEngine:
 
         res = self._gemfall_run_single_spin("base", bet_minor, scenario)
         awarded = self._gemfall_calc_awarded(res["scatters"], False)
+
+        if awarded == 0 and member["balance_minor"] - bet_minor + res["win_minor"] > MAX_MINOR:
+            return self.fail(400, "bad_request", "结算后余额超出范围")
 
         server_order_id = f"G{mid}-{client_order_id}"
         seed_str = str(self._rng.getrandbits(64))
@@ -2318,7 +2336,7 @@ class MockEngine:
         self.details_by_order[server_order_id] = [{
             "seq": 1,
             "snapshot_type": "cascade",
-            "snapshot_version": GEMFALL_SNAPSHOT_VERSION,
+            "snapshot_version": PAYOUT_SNAPSHOT_VERSION,
             "config_version": self.gemfall_cfg["version"],
             "settlement_type": "draw",
             "win": format_minor(res["win_minor"]),

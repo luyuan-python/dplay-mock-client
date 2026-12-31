@@ -154,19 +154,12 @@
   // ------------------------------------------------------------------
   // 工具函数
   // ------------------------------------------------------------------
-  function parseMinor(str) {
-    const s = String(str || '0').trim();
-    const neg = s.startsWith('-');
-    const clean = neg ? s.slice(1) : s;
-    const [w, f = ''] = clean.split('.');
-    const val = parseInt(w || '0', 10) * 100 + parseInt(f.padEnd(2, '0').slice(0, 2), 10);
-    return neg ? -val : val;
-  }
+  const { MONEY_UNIT, parseMinor, formatMinor, floorPayout } = window.DPlayMoney;
 
-  function formatMinor(minor) {
-    const neg = minor < 0;
-    const v = Math.abs(minor);
-    return `${neg ? '-' : ''}${Math.floor(v / 100)}.${String(v % 100).padStart(2, '0')}`;
+  function compareAmounts(left, right) {
+    const a = parseMinor(left);
+    const b = parseMinor(right);
+    return a < b ? -1 : a > b ? 1 : 0;
   }
 
   function isGemfallGame(gameCode = state.currentGame) {
@@ -357,16 +350,24 @@
       const d = json.data;
       const gemfallMode = isGemfallGame(d.game_code || path);
       const cascades = d.spin?.cascades || [];
-      let sum = 0;
+      const amounts = [d.balance, d.win, ...cascades.flatMap(c => [c.win, ...(c.wins || []).map(w => w.pay)])];
+      if (d.free_spin) amounts.push(d.free_spin.base_win, d.free_spin.free_win, d.free_spin.total_win);
+      const validAmounts = amounts.every(value => {
+        const minor = parseMinor(value);
+        return minor !== null && formatMinor(minor) === value;
+      });
+      ok('金额精度及格式', validAmounts, '金额为 2～4 位小数字符串，第 3、4 位去尾零');
+      if (!validAmounts) return checks;
+      let sum = 0n;
       let stepSumOk = true;
       let oddsOrderOk = true;
       for (const c of cascades) {
         const cm = parseMinor(c.win);
         sum += cm;
         if (!d.capped) {
-          const wsum = (c.wins || []).reduce((acc, w) => acc + parseMinor(w.pay), 0);
+          const wsum = (c.wins || []).reduce((acc, w) => acc + parseMinor(w.pay), 0n);
           // gemfall 的 wins[].pay 已在单项 floor(bet*odds*ways*mult/10000) 内乘过当轮倍率，c.win == Σwins[].pay
-          const expectedCm = gemfallMode ? wsum : wsum * (c.multiplier || 1);
+          const expectedCm = gemfallMode ? wsum : wsum * BigInt(c.multiplier || 1);
           if (expectedCm !== cm) stepSumOk = false;
         }
         if (gemfallMode && Array.isArray(c.wins) && c.wins.length > 1) {
@@ -377,7 +378,7 @@
       }
       const winMinor = parseMinor(d.win);
       ok('各轮消除奖金之和 == 单转总奖金', sum === winMinor, `Σcascades=${formatMinor(sum)} vs data.win=${d.win}`);
-      ok('每轮中奖明细之和 == 本轮奖金', stepSumOk, d.capped ? '触发单转封顶裁切，豁免未裁切等式' : (stepSumOk ? '全部吻合，一分不差' : '存在偏差'));
+      ok('每轮中奖明细之和 == 本轮奖金', stepSumOk, d.capped ? '触发单转封顶裁切，豁免未裁切等式' : (stepSumOk ? '万分位逐项吻合' : '存在偏差'));
       if (gemfallMode) {
         ok('同轮多符号按基础赔率从小到大排列', oddsOrderOk, oddsOrderOk ? 'wins[].odds 单调非递减' : '存在赔率逆序');
         const uniformWildOk = cascades.every((c) => new Set((c.wild_assignments || []).map((w) => w.as)).size <= 1);
@@ -812,7 +813,7 @@
     state.freeSpin = d.free_spin && d.free_spin.active ? d.free_spin : null;
 
     const activeSkuObj = (state.enterData?.sku || []).find((s) => s.sku === d.sku) || getSelectedSkuObj();
-    const spinBetMinor = activeSkuObj ? parseMinor(activeSkuObj.total) : 0;
+    const spinBetMinor = activeSkuObj ? parseMinor(activeSkuObj.total) : 0n;
 
     hideCellPreview();
     renderAccount();
@@ -1256,7 +1257,7 @@
   // ------------------------------------------------------------------
   function getEnabledSkusSorted() {
     const skus = (state.enterData?.sku || []).filter((s) => s.enabled !== false);
-    return skus.slice().sort((a, b) => parseMinor(a.total) - parseMinor(b.total));
+    return skus.slice().sort((a, b) => compareAmounts(a.total, b.total));
   }
 
   function selectSkuCode(skuCode) {
@@ -1318,7 +1319,7 @@
     const modes = Array.from(new Set(skus.map((s) => s.mode || 'normal')));
     const modeSkus = skus.filter((s) => (s.mode || 'normal') === activeMode);
     const sizes = Array.from(new Set(modeSkus.map((s) => String(s.spec?.bet_size ?? '')))).filter(Boolean)
-      .sort((a, b) => parseMinor(a) - parseMinor(b));
+      .sort(compareAmounts);
     const levels = Array.from(new Set(modeSkus.map((s) => Number(s.spec?.bet_level ?? 0)))).filter((n) => n > 0)
       .sort((a, b) => a - b);
     const baseVal = cur?.spec?.base ?? modeSkus[0]?.spec?.base ?? 1;
@@ -1763,23 +1764,23 @@
       return;
     }
     const winMinor = parseMinor(spinData.win);
-    // 严格按整数分 >= 压线判定（3.00× / 5.00× / 10.00× 精确命中，差 1 分不误触，对齐 B27/B28）
+    // 严格按万分位整数 >= 压线判定（3.00× / 5.00× / 10.00× 精确命中，差 0.0001 不误触，对齐 B27/B28）
     let tierCls = '';
     let tierTitle = '';
-    if (winMinor >= betMinor * 10) {
+    if (winMinor >= betMinor * 10n) {
       tierCls = 'tier-super';
       tierTitle = '🏆 SUPER MEGA WIN · 超巨奖（≥ 10.00× 总注）';
-    } else if (winMinor >= betMinor * 5) {
+    } else if (winMinor >= betMinor * 5n) {
       tierCls = 'tier-mega';
       tierTitle = '💎 MEGA WIN · 巨奖（≥ 5.00× 总注）';
-    } else if (winMinor >= betMinor * 3) {
+    } else if (winMinor >= betMinor * 3n) {
       tierCls = 'tier-big';
       tierTitle = '🎉 BIG WIN · 大奖（≥ 3.00× 总注）';
     } else {
       el.classList.add('hidden');
       return;
     }
-    const multText = (winMinor / betMinor).toFixed(2);
+    const multText = formatMinor(winMinor * MONEY_UNIT / betMinor);
     el.className = `gf-win-tier ${tierCls}`;
     el.innerHTML = `
       <span>${tierTitle}</span>
@@ -1799,8 +1800,8 @@
     const pt = rules.paytable || {};
     const scale = Number(rules.paytable_scale || 1);
     const skuObj = getSelectedSkuObj() || (state.enterData?.sku || [])[0];
-    const betMinor = skuObj ? parseMinor(skuObj.total) : 100;
-    const unitMinor = skuObj ? parseMinor(skuObj.spec?.bet_size || '1.00') * Number(skuObj.spec?.bet_level || 1) : 100;
+    const betMinor = skuObj ? parseMinor(skuObj.total) : MONEY_UNIT;
+    const unitMinor = skuObj ? parseMinor(skuObj.spec?.bet_size || '1.00') * BigInt(skuObj.spec?.bet_level || 1) : MONEY_UNIT;
     const cur = state.account?.currency || 'SC';
 
     const lookupSym = meta.baseId && pt[meta.baseId] ? meta.baseId : sym;
@@ -1829,10 +1830,10 @@
           if (raw === undefined) return '';
           if (scale > 1) {
             const mult = (raw / scale).toFixed(4).replace(/\.?0+$/, '');
-            const amt = formatMinor(Math.floor((betMinor * raw) / scale));
+            const amt = formatMinor(floorPayout(betMinor, raw, scale));
             return `<span class="gf-cp-tier">${t}连：<b>+${amt} ${escHtml(cur)}</b> <span class="muted">(${mult}× · 万分位${raw})</span></span>`;
           }
-          const amt = formatMinor(raw * unitMinor);
+          const amt = formatMinor(BigInt(raw) * unitMinor);
           return `<span class="gf-cp-tier">${t}连：<b>+${amt} ${escHtml(cur)}</b> <span class="muted">(${raw}分)</span></span>`;
         }).join('')}</div>`
       : '';
@@ -2106,9 +2107,13 @@
     const isCruise = d.game_code.includes('cruise');
     const isGemfall = isGemfallGame(d.game_code);
     const skuObj = (state.enterData?.sku || []).find((s) => s.sku === d.sku);
-    const betTotal = skuObj ? skuObj.total : betDisplay;
+    const betTotal = skuObj ? skuObj.total : (isFree ? '0.00' : betDisplay);
     const betMinor = parseMinor(betTotal);
     const winMinor = parseMinor(d.win);
+    if (betMinor === null || winMinor === null) {
+      $('plain-explain-body').textContent = '金额格式异常，请核对档位与本转奖金原始报文。';
+      return;
+    }
 
     const blocks = [];
 
@@ -2145,11 +2150,11 @@
           const sLabel = symLabel(w.symbol, d.game_code);
           if (isGemfall) {
             const oddMult = (w.odds / 10000).toFixed(4).replace(/\.?0+$/, '');
-            return `「<strong>${escHtml(sLabel)}</strong>」连 <strong>${w.count} 列</strong>，路数 <code>${ccText} = ${w.ways} 路</code> → <code>floor(总注 ${betTotal} × 赔率 ${w.odds}(${oddMult}×) × ${w.ways}路 × 连消×${cmult} ÷ 10000)</code> = <strong>+${w.pay} ${cur}</strong>`;
+            return `「<strong>${escHtml(sLabel)}</strong>」连 <strong>${w.count} 列</strong>，路数 <code>${ccText} = ${w.ways} 路</code> → <code>floor(${betMinor} × ${w.odds}（${oddMult}倍）× ${w.ways}路 × ${cmult} ÷ 10000) ÷ 10000</code> = <strong>+${w.pay} ${cur}</strong>`;
           }
           if (isCruise) {
             const mult = (w.odds / 10000).toFixed(4).replace(/\.?0+$/, '');
-            return `「<strong>${escHtml(sLabel)}</strong>」从第 1 列起连了 <strong>${w.count} 列</strong>，各列个数 <code>${ccText} = ${w.ways} 路</code>，单路赔率 <code>${mult}×</code>（万分位 ${w.odds}）→ 向下取整赢 <strong>${w.pay} ${cur}</strong>`;
+            return `「<strong>${escHtml(sLabel)}</strong>」从第 1 列起连了 <strong>${w.count} 列</strong>，各列个数 <code>${ccText} = ${w.ways} 路</code>，单路赔率 <code>${mult}×</code>（万分位 ${w.odds}）→ <code>floor(${betMinor} × ${w.odds} × ${w.ways} ÷ 10000) ÷ 10000</code> = <strong>${w.pay} ${cur}</strong>`;
           }
           const unit = skuObj ? `${skuObj.spec.bet_size} × ${skuObj.spec.bet_level}` : '单注因子';
           return `「<strong>${escHtml(sLabel)}</strong>」从第 1 列起连了 <strong>${w.count} 列</strong>，各列个数 <code>${ccText} = ${w.ways} 路</code>，赔率 <code>${w.odds}</code> × ${w.ways} 路 = <code>${w.pay_coins} 分</code> × (${unit}) → 赢 <strong>${w.pay} ${cur}</strong>`;
@@ -2222,8 +2227,8 @@
     if (summary.length) {
       sumBar.classList.remove('hidden');
       sumBar.innerHTML = summary.map((s) => {
-        const betM = Number(s.bet_minor || 0);
-        const winM = Number(s.win_minor || 0);
+        const betM = BigInt(s.bet_minor || 0);
+        const winM = BigInt(s.win_minor || 0);
         const net = winM - betM;
         return `<span><strong>${escHtml(s.game_name)}</strong> (${escHtml(s.currency)})：共 ${s.count} 单 · 投注 ${formatMinor(betM)} · 奖金 ${formatMinor(winM)} · 净盈亏 <strong class="${net >= 0 ? 'profit-pos' : 'profit-neg'}">${net >= 0 ? '+' : ''}${formatMinor(net)}</strong></span>`;
       }).join('');
@@ -2237,7 +2242,9 @@
       return;
     }
     tbody.innerHTML = items.map((o) => {
-      const net = parseMinor(o.win) - parseMinor(o.bet_amount);
+      const winMinor = parseMinor(o.win);
+      const betMinor = parseMinor(o.bet_amount);
+      const net = winMinor === null || betMinor === null ? null : winMinor - betMinor;
       const t = o.created_at ? new Date(o.created_at).toLocaleString() : '-';
       const isGf = isGemfallGame(o.game_code || o.game_name);
       return `<tr>
@@ -2245,7 +2252,7 @@
         <td>${escHtml(o.game_name)} (#${o.game_id})</td>
         <td>${escHtml(o.bet_amount)}</td>
         <td><strong>${escHtml(o.win)}</strong></td>
-        <td class="${net >= 0 ? 'profit-pos' : 'profit-neg'}">${net >= 0 ? '+' : ''}${formatMinor(net)}</td>
+        <td class="${net >= 0 ? 'profit-pos' : 'profit-neg'}">${net !== null && net >= 0 ? '+' : ''}${formatMinor(net)}</td>
         <td class="small muted">${escHtml(t)}</td>
         <td>
           <div class="btn-group">
@@ -2334,8 +2341,8 @@
     const pt = rules.paytable || {};
     const scale = Number(rules.paytable_scale || 1);
     const skuObj = getSelectedSkuObj();
-    const betMinor = skuObj ? parseMinor(skuObj.total) : 100;
-    const unitMinor = skuObj ? parseMinor(skuObj.spec.bet_size) * Number(skuObj.spec.bet_level) : 100;
+    const betMinor = skuObj ? parseMinor(skuObj.total) : MONEY_UNIT;
+    const unitMinor = skuObj ? parseMinor(skuObj.spec.bet_size) * BigInt(skuObj.spec.bet_level) : MONEY_UNIT;
 
     const cols = Number(d.layout?.cols || 6);
     const tiers = cols === 5 ? ['3', '4', '5'] : ['3', '4', '5', '6'];
@@ -2347,10 +2354,10 @@
         if (raw === undefined) return '<td>-</td>';
         if (scale === 10000) {
           const mult = (raw / 10000).toFixed(4).replace(/\.?0+$/, '');
-          const amt = formatMinor(Math.floor((betMinor * raw) / 10000));
+          const amt = formatMinor(floorPayout(betMinor, raw, scale));
           return `<td><strong>${amt}</strong> <span class="muted small">(${mult}× · ${raw})</span></td>`;
         }
-        const amt = formatMinor(raw * unitMinor);
+        const amt = formatMinor(BigInt(raw) * unitMinor);
         return `<td><strong>${amt}</strong> <span class="muted small">(${raw}分)</span></td>`;
       }).join('');
       return `<tr><td><span class="pill ${symClass(sym, d.game_code)}">${escHtml(symIcon(sym, d.game_code))} ${escHtml(symLabel(sym, d.game_code))}</span> <code>${escHtml(sym)}</code></td>${cells}</tr>`;
@@ -2583,6 +2590,10 @@
     const rawBal = ($('inp-auto-stop-bal')?.value || '').trim();
     const stopWinMinor = rawWin !== '' ? parseMinor(rawWin) : null;
     const stopBalMinor = rawBal !== '' ? parseMinor(rawBal) : null;
+    if ((rawWin && stopWinMinor === null) || (rawBal && stopBalMinor === null)) {
+      showToast('止盈和止损金额最多 4 位小数，请检查金额范围');
+      return;
+    }
 
     state.autoSpinActive = true;
     state.autoSpinRemaining = count;

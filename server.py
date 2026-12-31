@@ -205,7 +205,7 @@ def make_handler(engine: MockEngine, default_api_base: str):
             elif subpath == "/core/account/add" and method == "POST":
                 raw = self._read_body()
                 try:
-                    payload = json.loads(raw.decode("utf-8")) if raw else {}
+                    payload = json.loads(raw.decode("utf-8"), parse_float=str) if raw else {}
                 except Exception:
                     payload = {}
                 status, body_obj = engine.handle_account_add(payload)
@@ -227,7 +227,7 @@ def make_handler(engine: MockEngine, default_api_base: str):
                 elif subpath in ("/api/member/account/add", "/api/member/account/del", "/api/member/account/del-all") and method == "POST":
                     raw = self._read_body()
                     try:
-                        payload = json.loads(raw.decode("utf-8")) if raw else {}
+                        payload = json.loads(raw.decode("utf-8"), parse_float=str) if raw else {}
                     except Exception:
                         payload = {}
                     action = subpath.rsplit("/", 1)[-1]

@@ -226,12 +226,24 @@ def validate_spin_contract(game_code: str, spin_data: Dict[str, Any]) -> List[st
     if spin_data.get("game_code") != game_code:
         errs.append(f"game_code 不匹配: 期望 {game_code}, 实际 {spin_data.get('game_code')}")
     cascades = spin_data.get("spin", {}).get("cascades", [])
+
+    def read_minor(value: Any, field: str) -> int:
+        try:
+            minor = parse_minor(value)
+            if format_minor(minor) == value:
+                return minor
+        except (TypeError, ValueError):
+            pass
+        errs.append(f"{field} 金额应为 2～4 位小数的规范字符串，收到 {value!r}")
+        return 0
+
+    read_minor(spin_data.get("balance"), "balance")
     sum_minor = 0
     for c in cascades:
-        c_minor = parse_minor(str(c.get("win", "0.00")))
+        c_minor = read_minor(c.get("win"), "cascades[].win")
         sum_minor += c_minor
+        w_sum = sum(read_minor(w.get("pay"), "wins[].pay") for w in c.get("wins", []))
         if not spin_data.get("capped"):
-            w_sum = sum(parse_minor(str(w.get("pay", "0.00"))) for w in c.get("wins", []))
             mult = int(c.get("multiplier", 1))
             if game_code == GEMFALL_CODE:
                 # 宝石狂潮锁定公式：wins[j].pay 已在 128-bit 域乘完当轮倍率后独立向下取整，故 Σ wins[].pay == cascade.win
@@ -243,7 +255,7 @@ def validate_spin_contract(game_code: str, spin_data: Dict[str, Any]) -> List[st
             else:
                 if w_sum * mult != c_minor:
                     errs.append(f"第 {c.get('index', 0)+1} 轮各中奖项之和与本轮 win 不一致")
-    win_minor = parse_minor(str(spin_data.get("win", "0.00")))
+    win_minor = read_minor(spin_data.get("win"), "win")
     if sum_minor != win_minor:
         errs.append(f"各轮消除奖金合计({format_minor(sum_minor)}) != 单转总奖金({format_minor(win_minor)})")
     fs = spin_data.get("free_spin")
@@ -253,7 +265,8 @@ def validate_spin_contract(game_code: str, spin_data: Dict[str, Any]) -> List[st
         if "initial_spins" in fs and "extra_spins" in fs:
             if int(fs["initial_spins"]) + int(fs["extra_spins"]) != int(fs["total_spins"]):
                 errs.append("free_spin 累计次数不守恒: initial_spins + extra_spins != total_spins")
-        if parse_minor(fs["base_win"]) + parse_minor(fs["free_win"]) != parse_minor(fs["total_win"]):
+        if (read_minor(fs.get("base_win"), "base_win") + read_minor(fs.get("free_win"), "free_win")
+                != read_minor(fs.get("total_win"), "total_win")):
             errs.append("free_spin 奖金不守恒: base_win + free_win != total_win")
     return errs
 
@@ -314,6 +327,13 @@ def pick_default_sku(enter_data: Dict[str, Any]) -> Dict[str, Any]:
     raise RuntimeError("没有可用的 SKU 档位")
 
 
+def pick_priced_sku(enter_data: Dict[str, Any], code: str) -> Optional[Dict[str, Any]]:
+    """指定档位时按实际返回的 total 算成本，不能借用默认档位价格。"""
+    if not code:
+        return pick_default_sku(enter_data)
+    return next((s for s in enter_data["sku"] if s["sku"] == code), None)
+
+
 def cmd_demo(client: DPlayClient, args: argparse.Namespace) -> int:
     game_code = args.game
     report: Dict[str, Any] = {"mode": "offline" if client.offline else "online", "game_code": game_code, "steps": []}
@@ -332,8 +352,11 @@ def cmd_demo(client: DPlayClient, args: argparse.Namespace) -> int:
         return 1
 
     enter_data = enter_res["body"]["data"]
-    sku_obj = pick_default_sku(enter_data)
-    sku_code = args.sku or sku_obj["sku"]
+    sku_obj = pick_priced_sku(enter_data, (enter_data.get("free_spin") or {}).get("sku") or args.sku)
+    if sku_obj is None:
+        print('{"error": "invalid sku"}' if args.json else "找不到所选档位，请按 /enter 的 sku 列表选择")
+        return 1
+    sku_code = sku_obj["sku"]
 
     # 如果断线重连发现有进行中的免费局，先打完或从主转开始
     spins_output: List[Dict[str, Any]] = []
@@ -530,8 +553,12 @@ def cmd_stress(client: DPlayClient, args: argparse.Namespace) -> int:
     if er["status"] != 200:
         print(f"❌ enter 失败: {er}")
         return 1
-    sku_obj = pick_default_sku(er["body"]["data"])
-    sku_code = args.sku or sku_obj["sku"]
+    enter_data = er["body"]["data"]
+    sku_obj = pick_priced_sku(enter_data, args.sku)
+    if sku_obj is None:
+        print('{"error": "invalid sku"}' if args.json else "找不到所选档位，请按 /enter 的 sku 列表选择")
+        return 1
+    sku_code = sku_obj["sku"]
     bet_minor = parse_minor(sku_obj["total"])
 
     total_bet_minor = 0

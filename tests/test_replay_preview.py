@@ -28,10 +28,35 @@ const body = {
 };
 global.document = {addEventListener() {}, getElementById: () => body, createElement: () => ({...body})};
 global.window = {setTimeout() {}, clearTimeout() {}};
+require('./web/money.js');
 require('./web/json-inspector.js');
 require('./web/rule-guide.js');
 require('./web/replay-studio.js');
 const studio = window.DPlayReplayStudio;
+const {parseMinor, formatMinor, floorPayout} = window.DPlayMoney;
+assert.equal(formatMinor(parseMinor('0')), '0.00');
+assert.equal(formatMinor(parseMinor('1.5')), '1.50');
+assert.equal(formatMinor(parseMinor('-0.0030')), '-0.003');
+assert.equal(formatMinor(parseMinor('0.0025')), '0.0025');
+assert.equal(formatMinor(parseMinor('922337203685477.5807')), '922337203685477.5807');
+assert.equal(formatMinor(parseMinor('-922337203685477.5808')), '-922337203685477.5808');
+assert.equal(parseMinor('922337203685477.5808'), null);
+assert.equal(parseMinor('0.00250'), null);
+assert.equal(floorPayout(9007199254740993n, 10000, 10000), 9007199254740993n);
+const cruiseOrder = {game_code:'casual-cascade-cruise', bet_amount:'0.02', win:'0.0055'};
+for (const [version, payouts, total] of [[1, ['0.00', '0.00'], '0.00'], [3, ['0.003', '0.0025'], '0.0055']]) {
+  const replay = studio.buildReplayFromDetail({snapshot_version:version, snapshot:{
+    bet:{size:'0.02',total:'0.02',scale:10000}, win:total,
+    spin:{cascades:[{wins:[{pay:1500,odds:1500,ways:1},{pay:1250,odds:1250,ways:1}],win:2750}]},
+  }}, cruiseOrder);
+  const round = replay.rounds[0];
+  assert.deepEqual(round.wins.map(w => w.payText), payouts);
+  assert.equal(round.winText, total);
+  assert.equal(replay.orderNetMinor, -145n);
+  assert.equal(studio.buildReplaySumBreakdown(replay).rounds[0].winMinor, parseMinor(total));
+  assert.match(studio.formatWinFormula(round.wins[0], replay.betSpec),
+               version === 1 ? /旧局按分取整.*0\.00/ : /按万分位取整.*0\.003/);
+}
 const order = {game_code:'casual-cascade-gemfall', bet_amount:'1.00', win:'0.40'};
 const initial = {
   mid_board: ['AAAEF','DAFGB','BCGHF','HDGEC'].map(row => [...row]),
@@ -50,8 +75,9 @@ const live = studio.buildReplayFromLiveSpin({...order, spin:{initial, final,
   cascades:[{...step, preview_after:final.preview_board}]}});
 const detail = studio.buildReplayFromDetail({snapshot_version:2, snapshot:{spin:{initial, final,
   cascades:[{...step, board:initial, after:final}]}}}, order);
+assert.equal(live.snapshotVersion, 3);
+assert.equal(detail.snapshotVersion, 2);
 for (const replay of [live, detail]) {
-  assert.equal(replay.snapshotVersion, 2);
   const round = replay.rounds[0];
   const frames = studio.buildRoundMotionFrames(round, replay.finalBoard, false, replay.gameCode);
   assert.equal(frames.length, 5);
@@ -80,7 +106,7 @@ for (const replay of [live, detail]) {
 }
 const old = {mid_board:initial.mid_board};
 const oldLive = studio.buildReplayFromLiveSpin({...order, spin:{initial:old, final:old, cascades:[step]}});
-assert.equal(oldLive.snapshotVersion, 1);
+assert.equal(oldLive.snapshotVersion, 3);
 studio.openRoundMotionModal(oldLive);
 assert.doesNotMatch(card.innerHTML, /gf-replay-preview/);
 studio.closeTopModal();

@@ -89,46 +89,24 @@
     return CASCADE_SYMBOLS[s] || GEMFALL_SYMBOLS[s] || { icon: '❓', name: String(code || '?'), cls: 'rg-sym-K', gold: false, baseId: s };
   }
 
-  function parseToCents(val) {
-    if (val === undefined || val === null || val === '') return null;
-    if (typeof val === 'number') return Number.isFinite(val) ? Math.round(val * 100) : null;
-    const s = String(val).trim();
-    const m = s.match(/^(-)?(\d+)(?:\.(\d+))?$/);
-    if (!m) return null;
-    const sign = m[1] ? -1 : 1;
-    const whole = parseInt(m[2], 10);
-    const frac = parseInt((m[3] || '').padEnd(2, '0').slice(0, 2), 10);
-    return sign * (whole * 100 + frac);
-  }
-
-  function formatFen(fen) {
-    if (fen === undefined || fen === null || !Number.isFinite(fen)) return '—';
-    const neg = fen < 0;
-    const v = Math.abs(Math.round(fen));
-    return `${neg ? '-' : ''}${Math.floor(v / 100)}.${String(v % 100).padStart(2, '0')}`;
-  }
+  const { MONEY_UNIT, parseMinor, formatMinor, floorPayout } = window.DPlayMoney;
 
   function formatScaleMultiplier(odds, scale = 10000) {
     const s = Number(scale || 1) || 1;
     return (Number(odds || 0) / s).toFixed(4).replace(/\.?0+$/, '') || '0';
   }
 
-  function floorScaledCents(totalBetCents, payCoins, scale) {
-    const s = Number(scale || 1) || 1;
-    return Math.floor((totalBetCents * Number(payCoins || 0)) / s);
-  }
-
-  function unitCentsOf(bet) {
-    const sz = parseToCents(bet?.size ?? bet?.bet_size ?? '1.00') ?? 100;
+  function unitMinorOf(bet) {
+    const sz = parseMinor(bet?.size ?? bet?.bet_size ?? '1.00') ?? MONEY_UNIT;
     const lvl = Number(bet?.level ?? bet?.bet_level ?? 1) || 1;
-    return sz * lvl;
+    return sz * BigInt(lvl);
   }
 
-  function totalBetCentsOf(bet) {
-    const direct = parseToCents(bet?.total);
+  function totalBetMinorOf(bet) {
+    const direct = parseMinor(bet?.total);
     if (direct !== null) return direct;
     const base = Number(bet?.base ?? 1) || 1;
-    return unitCentsOf(bet) * base;
+    return unitMinorOf(bet) * BigInt(base);
   }
 
   function normalizePreview(row) {
@@ -174,8 +152,8 @@
     const paytableRow = paytable?.[symbol] || null;
     const odds = Number(w.odds || 0) || Number(paytableRow?.[String(count)] || 0);
     const scale = Number(betSpec.scale ?? 1) || 1;
-    const unitCents = unitCentsOf(betSpec);
-    const totalBetCents = totalBetCentsOf(betSpec);
+    const unitMinor = unitMinorOf(betSpec);
+    const totalBetMinor = totalBetMinorOf(betSpec);
 
     // 兼容两种来源：/api/bet/detail 快照（voyage/cruise 为整数，gemfall 为含倍率金额字符串）与 /spin 响应
     let payCoins = Number(w.pay_coins || 0);
@@ -187,9 +165,9 @@
       payCoins = Number(w.pay || 0) || (odds * ways);
       if (scale > 1) {
         const factor = isGf ? Number(multiplier || 1) : 1;
-        payText = formatFen(floorScaledCents(totalBetCents, payCoins * factor, scale));
+        payText = formatMinor(floorPayout(totalBetMinor, BigInt(payCoins) * BigInt(factor), scale, betSpec.legacyPayout));
       } else {
-        payText = formatFen(payCoins * unitCents);
+        payText = formatMinor(BigInt(payCoins) * unitMinor);
       }
     }
 
@@ -316,31 +294,35 @@
     };
   }
 
-  // 1:1 移植 cascade.ts formatWinFormula（gemfall 严格把 ×连消倍率 放入 floor 内独立向下取整）
+  // 先把总注换成该条明细当时的整数金额，倍率分母与金额单位各除一次。
+  function scaledFormula(betSpec, factors) {
+    const unit = betSpec.legacyPayout ? 100n : MONEY_UNIT;
+    const bet = totalBetMinorOf(betSpec) * unit / MONEY_UNIT;
+    const label = betSpec.legacyPayout ? '旧局按分取整' : '按万分位取整';
+    return `${label}，floor(${bet} × ${factors} ÷ ${betSpec.scale}) ÷ ${unit}`;
+  }
+
   function formatWinFormula(win, betSpec, multiplier = 1, gameCode = '') {
     const waysExpr = win.colCounts.length > 0 && win.colCounts.every((n) => n > 0)
       ? `${win.ways}(${win.colCounts.join('×')})`
       : String(win.ways);
-    const scale = Number(betSpec.scale ?? 1) || 1;
-    if (isGemfallGame(gameCode)) {
-      return `floor(总注 ${betSpec.total ?? betSpec.size} × 赔率 ${formatScaleMultiplier(win.odds, scale)}×(${win.odds}) × 路数 ${waysExpr} × 连消×${multiplier} ÷ ${scale}) = +${win.payText}`;
-    }
-    const base = scale > 1
-      ? `floor(总注 ${betSpec.total ?? betSpec.size} × 赔率 ${formatScaleMultiplier(win.odds, scale)}×(${win.odds}) × 路数 ${waysExpr} ÷ ${scale}) = +${win.payText}`
-      : `投注大小 ${betSpec.size} × 倍数 ${betSpec.level} × 赔率 ${win.odds}(${win.count}连) × 路数 ${waysExpr} = +${win.payText}`;
-    return multiplier > 1 ? `${base} · 本轮连消 ×${multiplier}` : base;
+    const isGf = isGemfallGame(gameCode);
+    const factors = `赔率 ${win.odds} × 路数 ${waysExpr}${isGf ? ' × 连消倍数 ' + multiplier : ''}`;
+    const base = betSpec.scale > 1
+      ? scaledFormula(betSpec, factors)
+      : `投注大小 ${betSpec.size} × 倍数 ${betSpec.level} × ${factors}`;
+    return `${base} = +${win.payText}${!isGf && multiplier > 1 ? ' · 本轮连消 ×' + multiplier : ''}`;
   }
 
   // 1:1 移植 cascade.ts buildReplaySumBreakdown（区分 gemfall 单项已含倍率 vs 旧游戏整轮乘倍率）
   function buildReplaySumBreakdown(replay) {
-    const spinWinFen = parseToCents(replay.totalWin) ?? 0;
+    const spinWinMinor = parseMinor(replay.totalWin) ?? 0n;
     const isGf = isGemfallGame(replay.gameCode);
     const rounds = replay.rounds.map((rd, idx) => {
-      const winFen = parseToCents(rd.winText) ?? 0;
-      let rawSumFen = 0;
+      const winMinor = parseMinor(rd.winText) ?? 0n;
+      let rawSumMinor = 0n;
       const terms = rd.wins.map((w) => {
-        const fen = parseToCents(w.payText) ?? 0;
-        rawSumFen += fen;
+        rawSumMinor += parseMinor(w.payText) ?? 0n;
         const name = symMeta(w.symbol, replay.gameCode).name;
         return `${name}(+${w.payText})`;
       });
@@ -350,28 +332,28 @@
         const summaryLine = terms.length <= 1
           ? `第 ${idx + 1} 轮（连消 ×${mult} 已含入单项）：${expr} = +${rd.winText}`
           : `第 ${idx + 1} 轮（连消 ×${mult} 已含入单项）：${expr} = +${rd.winText}`;
-        return { roundNo: idx + 1, summaryLine, winFen, winText: rd.winText };
+        return { roundNo: idx + 1, summaryLine, winMinor, winText: rd.winText };
       }
-      const cappedHere = replay.capped && rawSumFen * mult > winFen;
+      const cappedHere = replay.capped && rawSumMinor * BigInt(mult) > winMinor;
       let expr = terms.length > 0 ? terms.join(' + ') : `+${rd.winText}`;
-      if (terms.length > 1) expr = `${expr} = ${formatFen(rawSumFen)}`;
+      if (terms.length > 1) expr = `${expr} = ${formatMinor(rawSumMinor)}`;
       if (mult > 1) expr = terms.length > 1 ? `(${expr}) × 连消倍数 ${mult}` : `${expr} × 连消倍数 ${mult}`;
       const summaryLine = cappedHere
         ? `第 ${idx + 1} 轮：${expr} → 单转封顶实计 +${rd.winText}`
         : (terms.length === 1 && mult <= 1
           ? `第 ${idx + 1} 轮：${terms[0]} = +${rd.winText}`
           : `第 ${idx + 1} 轮：${expr} = +${rd.winText}`);
-      return { roundNo: idx + 1, summaryLine, winFen, winText: rd.winText };
+      return { roundNo: idx + 1, summaryLine, winMinor, winText: rd.winText };
     });
 
-    const roundsSumFen = rounds.reduce((acc, r) => acc + r.winFen, 0);
+    const roundsSumMinor = rounds.reduce((acc, r) => acc + r.winMinor, 0n);
     let spinSumLine;
     if (rounds.length === 0) {
       spinSumLine = `消除 0 轮，本转奖金 +${replay.totalWin}`;
     } else {
       const parts = rounds.map((r) => `第 ${r.roundNo} 轮(+${r.winText})`).join(' + ');
-      spinSumLine = replay.capped && roundsSumFen > spinWinFen
-        ? `${parts} = +${formatFen(roundsSumFen)} → 单转封顶实计 +${replay.totalWin}`
+      spinSumLine = replay.capped && roundsSumMinor > spinWinMinor
+        ? `${parts} = +${formatMinor(roundsSumMinor)} → 单转封顶实计 +${replay.totalWin}`
         : `${parts} = 本转奖金 +${replay.totalWin}`;
     }
     return { rounds, spinSumLine };
@@ -882,16 +864,17 @@
       size: String(betRaw.size ?? order.bet_amount ?? '1.00'),
       level: Number(betRaw.level ?? 1) || 1,
       total: String(betRaw.total ?? order.bet_amount ?? '1.00'),
-      scale: Number(betRaw.scale ?? (isGf ? 10000 : 1)) || 1,
+      scale: Number(betRaw.scale ?? (isGf || resolvedGameCode.includes('cruise') ? 10000 : 1)) || 1,
+      legacyPayout: (isGf || resolvedGameCode.includes('cruise')) && Number(detail.snapshot_version || 1) < 3,
     };
-    const unitCents = unitCentsOf(betSpec);
+    const unitMinor = unitMinorOf(betSpec);
     const scale = betSpec.scale;
-    const totalBetCents = totalBetCentsOf(betSpec);
+    const totalBetMinor = totalBetMinorOf(betSpec);
     const totalWin = String(snap.win ?? detail.win ?? order.win ?? '0.00');
-    const spinCapWinCents = parseToCents(totalWin);
+    const spinCapWinMinor = parseMinor(totalWin);
     const isCapped = Boolean(snap.spin.capped);
 
-    let accSpinCents = 0;
+    let accSpinMinor = 0n;
     let rollingBoard = normalizeBoard(snap.spin.initial || snap.spin.final);
     const rawCascades = snap.spin.cascades || [];
 
@@ -935,16 +918,14 @@
       if (typeof c.win === 'string' && c.win.includes('.')) {
         winText = c.win;
       } else if (scale > 1) {
-        const rawRoundCents = isGf
-          ? normWins.reduce((acc, w) => acc + (parseToCents(w.payText) ?? floorScaledCents(totalBetCents, w.payCoins * multiplier, scale)), 0)
-          : normWins.reduce((acc, w) => acc + (parseToCents(w.payText) ?? floorScaledCents(totalBetCents, w.payCoins, scale)), 0) * multiplier;
-        const roundCents = isCapped && spinCapWinCents !== null
-          ? Math.min(rawRoundCents, Math.max(0, spinCapWinCents - accSpinCents))
-          : rawRoundCents;
-        accSpinCents += roundCents;
-        winText = formatFen(roundCents);
+        const sum = normWins.reduce((acc, w) => acc + parseMinor(w.payText), 0n);
+        const rawRoundMinor = isGf ? sum : sum * BigInt(multiplier);
+        const remaining = isCapped && spinCapWinMinor !== null ? spinCapWinMinor - accSpinMinor : rawRoundMinor;
+        const roundMinor = rawRoundMinor < remaining ? rawRoundMinor : remaining;
+        accSpinMinor += roundMinor;
+        winText = formatMinor(roundMinor);
       } else {
-        winText = formatFen(winCoins * unitCents);
+        winText = formatMinor(BigInt(winCoins) * unitMinor);
       }
 
       return {
@@ -967,9 +948,9 @@
       };
     });
 
-    const orderBetFen = parseToCents(order.bet_amount) ?? totalBetCents;
-    const orderWinFen = order.status === 'pending' ? null : (parseToCents(order.win) ?? (parseToCents(totalWin) ?? 0));
-    const orderNetFen = orderWinFen !== null ? orderWinFen - orderBetFen : null;
+    const orderBetMinor = parseMinor(order.bet_amount) ?? totalBetMinor;
+    const orderWinMinor = order.status === 'pending' ? null : (parseMinor(order.win) ?? (parseMinor(totalWin) ?? 0n));
+    const orderNetMinor = orderWinMinor !== null ? orderWinMinor - orderBetMinor : null;
 
     return {
       orderId: order.order_id || '',
@@ -981,9 +962,9 @@
       detailType: detail.settlement_type || 'draw',
       seq: detail.seq || 1,
       betSpec,
-      orderBetTotal: formatFen(orderBetFen),
-      orderWinTotal: orderWinFen !== null ? formatFen(orderWinFen) : totalWin,
-      orderNetFen,
+      orderBetTotal: formatMinor(orderBetMinor),
+      orderWinTotal: orderWinMinor !== null ? formatMinor(orderWinMinor) : totalWin,
+      orderNetMinor,
       totalWin,
       totalRounds: rounds.length + 1,
       rounds,
@@ -1021,7 +1002,7 @@
     };
     const syntheticDetail = {
       seq: spinData.seq || 1,
-      snapshot_version: isGemfallGame(gcStr) && normalizePreview(spinData.spin.initial?.preview_board).length ? 2 : 1,
+      snapshot_version: isGemfallGame(gcStr) || gcStr.includes('cruise') ? 3 : 1,
       config_version: enterData?.config_version || '',
       settlement_type: isFree ? 'free' : 'draw',
       win: spinData.win || '0.00',
@@ -1044,16 +1025,16 @@
   function buildPaytableRows(paytable, betSpec, gameCode = '') {
     if (!paytable) return [];
     const scale = Number(betSpec?.scale ?? 1) || 1;
-    const totalBetCents = totalBetCentsOf(betSpec);
-    const unitCents = unitCentsOf(betSpec);
+    const totalBetMinor = totalBetMinorOf(betSpec);
+    const unitMinor = unitMinorOf(betSpec);
     return Object.entries(paytable).map(([symbol, map]) => {
       const meta = symMeta(symbol, gameCode);
       const cells = {};
       ['3', '4', '5', '6'].forEach((tier) => {
         const odds = map?.[tier];
         if (odds !== undefined && odds !== null) {
-          const creditCents = scale > 1 ? floorScaledCents(totalBetCents, odds, scale) : Number(odds) * unitCents;
-          cells[tier] = { odds: Number(odds), creditText: formatFen(creditCents) };
+          const creditMinor = scale > 1 ? floorPayout(totalBetMinor, odds, scale, betSpec.legacyPayout) : BigInt(odds) * unitMinor;
+          cells[tier] = { odds: Number(odds), creditText: formatMinor(creditMinor) };
         }
       });
       return { symbol, icon: meta.icon, name: meta.name, cls: meta.cls, cells };
@@ -1180,7 +1161,7 @@
             <div class="we-rule-guide">
               <div><b>当前注单档位：</b>投注大小 ${esc(replay.betSpec.size)} × 倍数 ${esc(replay.betSpec.level)} × 基础注数 ${esc(replay.betSpec.base)} = 总注 <b>${esc(replay.betSpec.total)} ${esc(replay.currency)}</b></div>
               <div><b>表内格式：</b>${isScaled
-                ? `总注倍率 = 赔付值 ÷ ${scale}（括号为 ×1 倍率下单路金额 = floor(总注 × 赔付值 ÷ ${scale})，单项向下取整到分）`
+                ? `总注倍率 = 赔付值 ÷ ${scale}（括号为 ×1 倍率下单路金额，${scaledFormula(replay.betSpec, "赔付值")}）`
                 : (isUnitBase ? '单注倍率（当前档位折算积分）' : '基础赔率（当前档位折算积分）')}；${ruleTail}</div>
             </div>
             <div class="we-pt-table-wrap">
@@ -1627,11 +1608,10 @@
         return `<div class="we-col-pill${inStreak ? ' hit' : ''}">列${c + 1}: ${cnt}</div>`;
       }).join('');
 
-      const step3Formula = isGf
-        ? `floor(总注 ${esc(betSpec.total)} × 赔率 ${win.odds} × 路数 ${win.ways} × 连消×${multiplier} ÷ ${scale}) = `
-        : (isScaled
-          ? `floor(总注 ${esc(betSpec.total)} × 赔率 ${win.odds} × 路数 ${win.ways} ÷ ${scale}) = `
-          : `投注大小 ${esc(betSpec.size)} × 倍数 ${esc(betSpec.level)} × 赔率 ${win.odds} × 路数 ${win.ways} = `);
+      const factor = isGf ? ` × 连消倍数 ${multiplier}` : '';
+      const step3Formula = isScaled
+        ? `${scaledFormula(betSpec, `赔率 ${win.odds} × 路数 ${win.ways}${factor}`)} = `
+        : `投注大小 ${esc(betSpec.size)} × 倍数 ${esc(betSpec.level)} × 赔率 ${win.odds} × 路数 ${win.ways} = `;
 
       container.innerHTML = `
         <section class="we-card">
@@ -1728,11 +1708,9 @@
                 : (isScaled
                   ? `赔率 ${win.odds} × 路数 ${win.ways} = ${win.payCoins}（万分位 = ${formatScaleMultiplier(win.payCoins, scale)}×）`
                   : `赔率 ${win.odds} × 路数 ${win.ways} = ${win.payCoins} 基础分`)}</div>
-              <div class="we-payout-credits">${isGf
-                ? `floor(总注 ${esc(betSpec.total)} × ${win.payCoins} × 连消×${multiplier} ÷ ${scale}) = `
-                : (isScaled
-                  ? `floor(总注 ${esc(betSpec.total)} × ${win.payCoins} ÷ ${scale}) = `
-                  : `投注大小 ${esc(betSpec.size)} × 倍数 ${esc(betSpec.level)} × 赔率 ${win.odds} × 路数 ${win.ways} = `)}<b>+${esc(win.payText)} ${esc(currency)}</b></div>
+              <div class="we-payout-credits">${isScaled
+                ? `${scaledFormula(betSpec, `${win.payCoins}${factor}`)} = `
+                : step3Formula}<b>+${esc(win.payText)} ${esc(currency)}</b></div>
               ${!isGf && multiplier > 1 ? `<div class="we-mult-note">说明：本轮连消倍数 ×${multiplier} 统一乘入本轮小计</div>` : ''}
             </div>
           </div>
@@ -1779,7 +1757,7 @@
             ? ` · 符号合计 <b>${formatScaleMultiplier(sumCoins, scale)}×</b>（${sumCoins}÷${scale}）${rd.multiplier > 1 ? ` × ${rd.multiplier} = ${formatScaleMultiplier(rd.winCoins || sumCoins * rd.multiplier, scale)}×` : ''}`
             : ` · 符号合计 <b>${sumCoins}</b> 基础分${rd.multiplier > 1 ? ` × ${rd.multiplier} = ${rd.winCoins} 基础分` : ''}`;
           const ruleIntro = isGf
-            ? '从最左第 1 列起，相同宝石（含第 2/3/4 列 ✨镀金宝石及单格排他绑定的 🌈百搭 W）在相邻各列连续命中 3~5 列即按路计奖（<b>同轮按基础赔率从小到大排列，各单项先乘当轮连消倍率再独立向下取整到分</b>）；参与中奖的 ✨镀金宝石不消除，按本轮 transforms 原地翻转并随重力下落。'
+            ? '从最左第 1 列起，相同宝石（含第 2/3/4 列 ✨镀金宝石及单格排他绑定的 🌈百搭 W）在相邻各列连续命中 3~5 列即按路计奖（<b>同轮按基础赔率从小到大排列，各单项先乘当轮连消倍率再按本条快照精度独立向下取整</b>）；参与中奖的 ✨镀金宝石不消除，按本轮 transforms 原地翻转并随重力下落。'
             : `从最左侧第 1 列起，相同符号${hasTop ? '（或百搭 ⚓）' : ''}在相邻各列连续出现即可中奖${hasTop ? '' : '（不含百搭，同一符号只结算最长连轴）'}，<b>不要求排在同一横行</b>；同一列出现多个相同符号时，按「各列命中格数相乘」计算总组合路数。${hasTop ? ' 顶部横轴格归属对应第 2～5 列一并计入。' : ' 终盘 ≥4 个 🌟 Scatter 触发免费旋转。'}`;
 
           bodyEl.innerHTML = `
@@ -1807,7 +1785,7 @@
                   <span>${replay.detailType === 'free' || replay.orderWinTotal !== replay.totalWin
                     ? `整局父单玩家净输赢（玩家视角：整局奖金 − 投注本金，正赢负亏；含主转+免费，本转单独奖金 +${replay.totalWin}）`
                     : '本单玩家净输赢（玩家视角：结算奖金 − 投注本金，正赢负亏）'}</span>
-                  <b>${replay.orderNetFen === null ? '待结算' : `结算奖金 ${esc(replay.orderWinTotal)} − 投注本金 ${esc(replay.orderBetTotal)} = <span class="${replay.orderNetFen >= 0 ? 'we-net-plus' : 'we-net-minus'}">${replay.orderNetFen > 0 ? '+' : ''}${formatFen(replay.orderNetFen)} ${esc(replay.currency)}</span>`}</b>
+                  <b>${replay.orderNetMinor === null ? '待结算' : `结算奖金 ${esc(replay.orderWinTotal)} − 投注本金 ${esc(replay.orderBetTotal)} = <span class="${replay.orderNetMinor >= 0 ? 'we-net-plus' : 'we-net-minus'}">${replay.orderNetMinor > 0 ? '+' : ''}${formatMinor(replay.orderNetMinor)} ${esc(replay.currency)}</span>`}</b>
                 </div>
               </div>
               <div class="we-round-summary">
@@ -2004,19 +1982,19 @@
           openRuleGuideModal(guideGameId);
         });
 
-        const betFen = parseToCents(order.bet_amount) ?? 0;
-        const winFen = order.status === 'pending' ? null : (parseToCents(order.win) ?? 0);
-        const netFen = winFen !== null ? winFen - betFen : null;
-        const ggrFen = netFen !== null ? -netFen : null;
+        const betMinor = parseMinor(order.bet_amount) ?? 0n;
+        const winMinor = order.status === 'pending' ? null : (parseMinor(order.win) ?? 0n);
+        const netMinor = winMinor !== null ? winMinor - betMinor : null;
+        const ggrMinor = netMinor !== null ? -netMinor : null;
 
         const freeDetails = safeDetails.filter((d) => d.settlement_type === 'free');
         const freeCount = freeDetails.length;
         const mainCount = safeDetails.length - freeCount;
-        const freeWinFen = freeDetails.reduce((s, d) => s + (parseToCents(d.win) ?? 0), 0);
-        const mainWinFen = safeDetails
+        const freeWinMinor = freeDetails.reduce((s, d) => s + (parseMinor(d.win) ?? 0n), 0n);
+        const mainWinMinor = safeDetails
           .filter((d) => d.settlement_type !== 'free')
-          .reduce((s, d) => s + (parseToCents(d.win) ?? 0), 0);
-        const detailsSumFen = safeDetails.reduce((s, d) => s + (parseToCents(d.win) ?? 0), 0);
+          .reduce((s, d) => s + (parseMinor(d.win) ?? 0n), 0n);
+        const detailsSumMinor = safeDetails.reduce((s, d) => s + (parseMinor(d.win) ?? 0n), 0n);
 
         const firstSnap = replays[0];
         const lastSnap = replays[replays.length - 1];
@@ -2043,18 +2021,18 @@
               <div class="od-kpi-grid">
                 <div class="od-kpi">
                   <small>实际投注（${esc(order.currency || 'SC')}）</small>
-                  <strong>${formatFen(betFen)}</strong>
+                  <strong>${formatMinor(betMinor)}</strong>
                   ${freeCount > 0 ? `<span class="od-kpi-hint">共 ${safeDetails.length} 转（${mainCount} 主转 + ${freeCount} 免费转，免费转不另扣费）</span>` : ''}
                 </div>
                 <div class="od-kpi">
                   <small>结算奖金（${esc(order.currency || 'SC')}）</small>
-                  <strong class="win-text">${winFen === null ? '待结算' : formatFen(winFen)}</strong>
-                  ${freeCount > 0 && winFen !== null ? `<span class="od-kpi-hint">主转 +${formatFen(mainWinFen)} + 免费转 +${formatFen(freeWinFen)}</span>` : ''}
+                  <strong class="win-text">${winMinor === null ? '待结算' : formatMinor(winMinor)}</strong>
+                  ${freeCount > 0 && winMinor !== null ? `<span class="od-kpi-hint">主转 +${formatMinor(mainWinMinor)} + 免费转 +${formatMinor(freeWinMinor)}</span>` : ''}
                 </div>
                 <div class="od-kpi">
                   <small>玩家净输赢（${esc(order.currency || 'SC')}）</small>
-                  <strong class="${netFen !== null && netFen >= 0 ? 'profit-pos' : 'profit-neg'}">${netFen === null ? '—' : `${netFen > 0 ? '+' : ''}${formatFen(netFen)}`}</strong>
-                  <span class="od-kpi-hint">${winFen !== null ? `结算奖金 ${formatFen(winFen)} − 实际投注 ${formatFen(betFen)}（正赢负亏；平台 GGR ${ggrFen > 0 ? '+' : ''}${formatFen(ggrFen)}）` : '玩家视角：结算奖金 − 实际投注'}</span>
+                  <strong class="${netMinor !== null && netMinor >= 0 ? 'profit-pos' : 'profit-neg'}">${netMinor === null ? '—' : `${netMinor > 0 ? '+' : ''}${formatMinor(netMinor)}`}</strong>
+                  <span class="od-kpi-hint">${winMinor !== null ? `结算奖金 ${formatMinor(winMinor)} − 实际投注 ${formatMinor(betMinor)}（正赢负亏；平台 GGR ${ggrMinor > 0 ? '+' : ''}${formatMinor(ggrMinor)}）` : '玩家视角：结算奖金 − 实际投注'}</span>
                 </div>
               </div>
 
@@ -2068,23 +2046,23 @@
                         const aw = Number(d.settlement_count || d.snapshot?.freeSpinsAwarded || 0);
                         const baseLbl = d.settlement_type === 'free' ? `免费#${Math.max(1, (d.seq || 2) - 1)}` : (d.seq === 1 ? '主转' : `第${d.seq}次`);
                         const lbl = d.settlement_type === 'free' && aw > 0 ? `${baseLbl}[+${aw}免]` : baseLbl;
-                        const won = (parseToCents(d.win) ?? 0) > 0 || aw > 0;
+                        const won = (parseMinor(d.win) ?? 0n) > 0n || aw > 0;
                         return `<span class="cr-spin-chip-wrap">${i > 0 ? '<span class="cr-spin-plus">+</span>' : ''}<button type="button" class="cr-spin-chip${seqIdx === i ? ' active' : (won ? ' won' : '')}" data-od-seq="${i}">${lbl}(+${esc(d.win || '0.00')})</button></span>`;
                       }).join('')}
-                      <strong class="cr-spin-sum-eq">= 整局结算奖金 +${formatFen(detailsSumFen)} ${esc(order.currency || 'SC')}</strong>
+                      <strong class="cr-spin-sum-eq">= 整局结算奖金 +${formatMinor(detailsSumMinor)} ${esc(order.currency || 'SC')}</strong>
                     </div>
                   </div>` : ''}
                 <div class="cr-note-block">
                   <div class="cr-note-sub">${safeDetails.length > 1 ? '②' : '①'} 资金变化与净输赢核对（玩家视角）：</div>
-                  <div class="cr-note-mono">• 扣除投注本金：−${formatFen(betFen)} ${esc(order.currency || 'SC')}${freeCount > 0 ? `（仅主转扣 1 次，${freeCount} 次免费转不另扣费）` : ''}</div>
-                  <div class="cr-note-mono">• 结算派彩入账：${winFen === null ? '待结算' : `+${formatFen(winFen)} ${esc(order.currency || 'SC')}${freeCount > 0 ? `（主转 +${formatFen(mainWinFen)} + ${freeCount} 次免费转 +${formatFen(freeWinFen)}）` : ''}`}</div>
-                  <div class="cr-note-mono">• 玩家净输赢：${netFen === null ? '待结算' : `结算奖金 ${formatFen(winFen)} − 投注本金 ${formatFen(betFen)} = <strong class="${netFen >= 0 ? 'profit-pos' : 'profit-neg'}">${netFen > 0 ? '+' : ''}${formatFen(netFen)} ${esc(order.currency || 'SC')}</strong>（正为玩家盈利、负为亏损；平台 GGR ${ggrFen > 0 ? '+' : ''}${formatFen(ggrFen)}）`}</div>
+                  <div class="cr-note-mono">• 扣除投注本金：−${formatMinor(betMinor)} ${esc(order.currency || 'SC')}${freeCount > 0 ? `（仅主转扣 1 次，${freeCount} 次免费转不另扣费）` : ''}</div>
+                  <div class="cr-note-mono">• 结算派彩入账：${winMinor === null ? '待结算' : `+${formatMinor(winMinor)} ${esc(order.currency || 'SC')}${freeCount > 0 ? `（主转 +${formatMinor(mainWinMinor)} + ${freeCount} 次免费转 +${formatMinor(freeWinMinor)}）` : ''}`}</div>
+                  <div class="cr-note-mono">• 玩家净输赢：${netMinor === null ? '待结算' : `结算奖金 ${formatMinor(winMinor)} − 投注本金 ${formatMinor(betMinor)} = <strong class="${netMinor >= 0 ? 'profit-pos' : 'profit-neg'}">${netMinor > 0 ? '+' : ''}${formatMinor(netMinor)} ${esc(order.currency || 'SC')}</strong>（正为玩家盈利、负为亏损；平台 GGR ${ggrMinor > 0 ? '+' : ''}${formatMinor(ggrMinor)}）`}</div>
                 </div>
                 <div class="cr-note-block">
                   <div class="cr-note-sub">${safeDetails.length > 1 ? '③' : '②'} 钱包余额核对：</div>
                   <div class="cr-note-mono">
                     ${balBefore && balAfter
-                      ? `<strong>投注前余额 ${esc(balBefore)} ${esc(order.currency || 'SC')} → 结算后余额 ${esc(balAfter)} ${esc(order.currency || 'SC')}</strong>（账变净额 ${netFen !== null ? `${netFen > 0 ? '+' : ''}${formatFen(netFen)}` : '—'} ${esc(order.currency || 'SC')}）`
+                      ? `<strong>投注前余额 ${esc(balBefore)} ${esc(order.currency || 'SC')} → 结算后余额 ${esc(balAfter)} ${esc(order.currency || 'SC')}</strong>（账变净额 ${netMinor !== null ? `${netMinor > 0 ? '+' : ''}${formatMinor(netMinor)}` : '—'} ${esc(order.currency || 'SC')}）`
                       : (balAfter
                         ? `结算后钱包余额：<strong>${esc(balAfter)} ${esc(order.currency || 'SC')}</strong>（注：本快照未记录投注前余额）`
                         : '真实后端 /api/bet/detail 默认不回传流水表，可在实时抓包日志中对照 /spin 前后的 balance 字段。')}

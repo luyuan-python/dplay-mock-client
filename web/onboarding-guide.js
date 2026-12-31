@@ -108,7 +108,7 @@
       term: 'SKU（下注规格编码）',
       cat: '通用',
       plain: '就是玩家选的「下注档位身份证号」，把投注大小、倍数和基础注打包成一个纯字母数字编码。',
-      example: 'voyageNormalSize100Level1 = 单注 1.00 × 1 倍 × 基础 20 = 总注 20.00；免费转请求统一传哨兵值 "free"。',
+      example: 'voyageNormalSize10000Level1 = 单注 1.00 × 1 倍 × 基础 20 = 总注 20.00；免费转请求统一传哨兵值 "free"。',
       field: 'enter.data.sku[].sku / spin.req.sku',
     },
     {
@@ -142,8 +142,8 @@
     {
       term: 'paytable_scale = 10000（万分位定点整数）',
       cat: '数值/程序',
-      plain: '为了杜绝小数点浮点误差（比如 0.1 + 0.2 = 0.30000000004），cruise 把赔率放大 10,000 倍存成整数，算钱时再除以 10,000 并向下取整到分。',
-      example: '赔付表存 2000 代表 0.2× 总注（2000 ÷ 10000），存 200000 代表 20× 总注；奖金 = floor(总注分 × odds × ways ÷ 10000)。',
+      plain: '为了杜绝小数点浮点误差（比如 0.1 + 0.2 = 0.30000000004），cruise 把赔率放大 10,000 倍存成整数，算钱时将总注万分位整数乘以赔率、路数，除以 10,000 后向下取整。',
+      example: '例如投注 0.02 积分，赔率 1500 代表 0.15 倍，命中 1 路。先算 floor(200 × 1500 × 1 ÷ 10000) = 30，再算 30 ÷ 10000 = 0.003 积分。',
       field: 'rules.paytable_scale / wins[].odds',
     },
     {
@@ -198,8 +198,8 @@
     {
       term: '/spin 与 /bet/detail 快照字段差异',
       cat: '程序员必看',
-      plain: '⚠️ 新人最容易踩的坑！/spin 返回的 win 和 wins[].pay 全是两位小数金额字符串；而 /api/bet/detail 快照里 voyage 存整数 coins、cruise 存万分位整数、gemfall 存含倍率取整后的金额字符串 + pay_coins 整数！',
-      example: '不要把不同游戏的快照结构体硬套同一类型；本工具的 JSON 树会在快照 pay 旁自动弹出黄色警告注释！',
+      plain: '⚠️ 新人最容易踩的坑！/spin 返回的 win 和 wins[].pay 全是 2～4 位小数金额字符串；而 /api/bet/detail 快照里 voyage 存整数 coins、cruise 存万分位倍率整数、gemfall 存含倍率取整后的金额字符串 + pay_coins 整数！',
+      example: '邮轮和宝石狂潮按每条明细的 snapshot_version 判断实付规则。v3 逐项取整到万分位，旧版按分取整，已存的实付金额字符串直接展示。',
       field: 'spin.cascades[].wins[].pay vs snapshot.spin.cascades[].wins[].pay',
     },
     {
@@ -212,8 +212,8 @@
     {
       term: 'SC / GC 币种与精度红线',
       cat: '通用',
-      plain: 'SC（1 硬币 = 1 积分）、GC（1 金币 = 1000 积分）；所有接口金额都是两位小数字符串（如 "20.00"），前端算总和必须先乘 100 转成「整数分」，严禁用小数直接加减！',
-      example: 'history.summary 里的 bet_minor / win_minor 就是以分为单位的整数字符串，除以 100 就是展示金额。',
+      plain: 'SC（1 硬币 = 1 积分）、GC（1 金币 = 1000 积分）；余额和奖金都是 2～4 位小数字符串（如 "20.00"、"0.0025"），先用字符串补零转成万分位整数再加减。',
+      example: 'history.summary 里的 bet_minor / win_minor 就是万分位整数字符串，例如 "200" 和 "30" 除以 10000 就是投注 0.02、实发 0.003。',
       field: 'currency / bet_minor / win_minor',
     },
     {

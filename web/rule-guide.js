@@ -62,7 +62,7 @@
           devMapping: [
             { field: 'wins[].count & odds', desc: '左起连续命中列数 → 查赔付表得万分位赔率（实际倍率 = odds ÷ 10000）' },
             { field: 'wins[].ways', desc: '各列命中格数相乘（例：1 × 2 × 1 = 2 路）' },
-            { field: 'wins[].pay', desc: 'floor(总注 × 赔率 × 路数 ÷ 10000)（单项向下取整到分，全部参数可验算）' },
+            { field: 'wins[].pay', desc: 'floor(总注万分位整数 × 赔率 × 路数 ÷ 10000) ÷ 10000（单项向下取整到万分位，全部参数可验算）' },
           ],
           stageKind: 'cruise_ways',
         },
@@ -189,10 +189,10 @@
           title: '第 2 幕 · 连续列相乘算路 & 同轮按基础赔率从小到大排列',
           badge: '算分公式',
           plainText:
-            '左起连续 3~5 列命中同种宝石（普通与镀金合并计数）即中奖。若同一轮同时有多种宝石中奖，严格按该符号当次连数的「基础赔率从小到大」依次排列结算；每一项奖金都先把当轮连消倍率乘进去，再除以 10000 独立向下取整到分！',
+            '左起连续 3~5 列命中同种宝石（普通与镀金合并计数）即中奖。若同一轮同时有多种宝石中奖，严格按该符号当次连数的「基础赔率从小到大」依次排列结算；每一项奖金都先把当轮连消倍率乘进去，再除以 10000 独立向下取整到万分位！',
           devMapping: [
             { field: 'wins[] 排序规则', desc: '同轮多符号按 wins[].odds 从小到大升序排列（同赔率按 symbol 升序）' },
-            { field: 'wins[].pay 唯一锁定公式', desc: 'floor(总注分 × odds × ways × multiplier ÷ 10000)，单项已含当轮倍率' },
+            { field: 'wins[].pay 唯一锁定公式', desc: 'floor(总注万分位整数 × odds × ways × multiplier ÷ 10000) ÷ 10000，单项已含当轮倍率' },
             { field: 'cascades[i].win', desc: '直接等于本轮 Σ wins[].pay（切勿在前端二次再乘 multiplier！）' },
           ],
           stageKind: 'gemfall_ways_order',
@@ -321,7 +321,7 @@
     gemfall_ways_order: [
       '① 同轮同时命中 2 种宝石：🌸粉钻 G（3连 odds=800）与 ♦️红宝 A（3连 odds=1000）',
       '② 严格按基础赔率从小到大排列：先排 🌸粉钻 G(800)，再排 ♦️红宝 A(1000)',
-      '③ 单项先乘本轮连消倍率（如 ×2）再独立 ÷10000 向下取整到分',
+      '③ 单项先乘本轮连消倍率（如 ×2）再独立 ÷10000 向下取整到万分位',
       '④ 本轮奖金 cascades[i].win = Σ wins[].pay（前端切勿二次再乘倍率！）',
     ],
     gemfall_wild_policy: [
@@ -554,7 +554,7 @@
     if (phase === 0) formula = '<div>连续命中列数：第 1 列 → 第 2 列 → 第 3 列（共 3 连，第 4 列中断）</div>';
     else if (phase === 1) formula = '<div class="rg-anim-pop">路 1 高亮：1列2行(金铃) → 2列1行(金铃) → 3列3行(金铃)</div>';
     else if (phase === 2) formula = '<div class="rg-anim-pop rg-mono-sky">路 2 高亮：1列2行(金铃) → 2列4行(金铃) → 3列3行(金铃)</div>';
-    else formula = '<div class="rg-anim-pop"><div class="rg-mono-sky">总路数 = 列1(1) × 列2(2) × 列3(1) = 2 路</div><div>奖金 = floor(总注 1.00 × 赔率 10000(3连=1×) × 路数 2 ÷ 10000) = +2.00 SC</div></div>';
+    else formula = '<div class="rg-anim-pop"><div class="rg-mono-sky">总路数 = 列1(1) × 列2(2) × 列3(1) = 2 路</div><div>奖金 = floor(10000 × 赔率 10000(3连=1×) × 路数 2 ÷ 10000) ÷ 10000 = +2.00 SC</div></div>';
 
     return `
       <div>
@@ -781,7 +781,8 @@
       { round: 4, mult: 5, raw: '4.00', win: '20.00' },
     ];
     const active = ladder[phase] || ladder[0];
-    const runningSum = ladder.slice(0, phase + 1).reduce((acc, x) => acc + Number(x.win), 0).toFixed(2);
+    const { parseMinor, formatMinor } = window.DPlayMoney;
+    const runningSum = formatMinor(ladder.slice(0, phase + 1).reduce((acc, x) => acc + parseMinor(x.win), 0n));
     return `
       <div>
         <div class="rg-ladder">
@@ -881,7 +882,7 @@
               </div>
               <div style="margin-top:6px;font-family:ui-monospace,monospace;font-size:11.5px;">
                 ${it.streak} · 连消 ×${it.mult}<br/>
-                floor(总注 1.00 × ${it.odds} × ${idx === 0 ? 2 : 1}路 × ×${it.mult} ÷ 10000) = <b style="color:#fde047;">+${it.pay} SC</b>
+                floor(10000 × ${it.odds} × ${idx === 0 ? 2 : 1}路 × ${it.mult} ÷ 10000) ÷ 10000 = <b style="color:#fde047;">+${it.pay} SC</b>
               </div>
             </div>`;
           }).join('')}

@@ -19,8 +19,8 @@ from http.server import ThreadingHTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from mock_engine import CRUISE_CODE, GEMFALL_CODE, VOYAGE_CODE, MockEngine, parse_minor  # noqa: E402
-from cli import GAME_IDS  # noqa: E402
+from mock_engine import CRUISE_CODE, GEMFALL_CODE, VOYAGE_CODE, MockEngine, build_skus, format_minor, parse_minor  # noqa: E402
+from cli import GAME_IDS, validate_spin_contract  # noqa: E402
 from server import make_handler  # noqa: E402
 
 
@@ -29,9 +29,68 @@ class TestMockEngine(unittest.TestCase):
         self.engine = MockEngine(seed=42)
         self.member = self.engine.members[1]
 
+    def test_amount_precision_and_range(self) -> None:
+        for raw, minor, display in (
+            ("0", 0, "0.00"), ("1.5", 15000, "1.50"), ("-0.5000", -5000, "-0.50"),
+            ("0.0030", 30, "0.003"), ("0.0025", 25, "0.0025"),
+            ("922337203685477.5807", 2**63 - 1, "922337203685477.5807"),
+            ("-922337203685477.5808", -(2**63), "-922337203685477.5808"),
+        ):
+            self.assertEqual(parse_minor(raw), minor)
+            self.assertEqual(format_minor(minor), display)
+        for raw in (" 0.01", "0.01 ", "0.", ".1", "+1", "3e-2", "1.00000",
+                    "922337203685477.5808", "-922337203685477.5809"):
+            with self.assertRaises(ValueError, msg=raw):
+                parse_minor(raw)
+        self.assertEqual(self.member["balance_minor"], 100_000_000)
+        self.assertEqual(self.engine.members[4]["balance_minor"], 100_000)
+
+    def test_wallet_overflow_rejects_without_mutation(self) -> None:
+        self.member["balance_minor"] = 2**63 - 1
+        for amount in ("0.0001", "-0.0001", "0.00001"):
+            status, _ = self.engine.handle_account_add({"member_id": 1, "amount": amount, "request_id": "overflow"})
+            self.assertEqual(status, 400)
+        self.engine.handle_set_scenario({"scenario": "capped"})
+        status, _ = self.engine.handle_spin(CRUISE_CODE, self.member, {
+            "order_id": "over", "sku": "cruiseNormalSize10000Level1",
+        })
+        self.assertEqual(status, 400)
+        self.assertEqual(self.member["balance_minor"], 2**63 - 1)
+        self.assertEqual(self.engine.settled_orders, [])
+
+    def test_fractional_payout_wallet_history_and_cli(self) -> None:
+        # 仅本用例启用 0.02 测试档，真实配置与赔率表保持不变。
+        sku = build_skus("gemfall", 1, {"sizes": ["0.02"], "levels": [1]})[0]
+        self.assertEqual(sku["sku"], "gemfallNormalSize200Level1")
+        self.engine.gemfall_sku_map[sku["sku"]] = sku
+        for symbol, odds in {"H": 1500, "C": 625, "D": 3, "A": 1}.items():
+            self.engine.gemfall_cfg["rule"]["paytable"][symbol]["3"] = odds
+        self.engine.handle_set_scenario({"scenario": "big_cascade"})
+        request = {"order_id": "small-bet", "sku": sku["sku"]}
+        status, body = self.engine.handle_spin(GEMFALL_CODE, self.member, request)
+        self.assertEqual(status, 200)
+        spin = body["data"]
+        # 200 × 1500 ÷ 10000 = 30，200 × 625 × 2 ÷ 10000 = 25，第 3、4 项各自取整为 0。
+        self.assertEqual([step["win"] for step in spin["spin"]["cascades"]],
+                         ["0.003", "0.0025", "0.00", "0.00"])
+        self.assertEqual(spin["win"], "0.0055")
+        self.assertEqual(spin["balance"], "9999.9855")
+        self.assertEqual(validate_spin_contract(GEMFALL_CODE, spin), [])
+        self.assertTrue(validate_spin_contract(GEMFALL_CODE, {**spin, "win": "0.00550"}))
+        _, retry = self.engine.handle_spin(GEMFALL_CODE, self.member, request)
+        self.assertEqual(retry["data"], spin)
+        self.assertEqual(self.member["balance_minor"], 99_999_855)
+        _, history = self.engine.handle_history(self.member, {"include_summary": ["1"]})
+        summary = history["data"]["summary"][0]
+        self.assertEqual((summary["bet_minor"], summary["win_minor"]), ("200", "55"))
+        _, detail = self.engine.handle_bet_detail(self.member, {"order_id": [spin["order_id"]]})
+        first = detail["data"]["details"][0]
+        self.assertEqual(first["snapshot_version"], 3)
+        self.assertEqual(first["snapshot"]["spin"]["cascades"][1]["wins"][0]["pay"], "0.0025")
+
     def test_voyage_cascade_and_idempotency_and_conflict(self) -> None:
         self.engine.handle_set_scenario({"scenario": "big_cascade"})
-        st, body = self.engine.handle_spin(VOYAGE_CODE, self.member, {"order_id": "t-v-1", "sku": "voyageNormalSize100Level1"})
+        st, body = self.engine.handle_spin(VOYAGE_CODE, self.member, {"order_id": "t-v-1", "sku": "voyageNormalSize10000Level1"})
         self.assertEqual(st, 200)
         self.assertEqual(body["code"], "ok")
         data = body["data"]
@@ -39,24 +98,24 @@ class TestMockEngine(unittest.TestCase):
         self.assertGreater(parse_minor(data["win"]), 0)
 
         # 同单同参幂等重放
-        st2, body2 = self.engine.handle_spin(VOYAGE_CODE, self.member, {"order_id": "t-v-1", "sku": "voyageNormalSize100Level1"})
+        st2, body2 = self.engine.handle_spin(VOYAGE_CODE, self.member, {"order_id": "t-v-1", "sku": "voyageNormalSize10000Level1"})
         self.assertEqual(st2, 200)
         self.assertEqual(body2["data"], data)
 
         # 同单换档冲突 409
-        st3, body3 = self.engine.handle_spin(VOYAGE_CODE, self.member, {"order_id": "t-v-1", "sku": "voyageNormalSize5Level1"})
+        st3, body3 = self.engine.handle_spin(VOYAGE_CODE, self.member, {"order_id": "t-v-1", "sku": "voyageNormalSize500Level1"})
         self.assertEqual(st3, 409)
         self.assertEqual(body3["code"], "order_conflict")
 
         # 未知字段 game_code 拒绝 400
-        st4, body4 = self.engine.handle_spin(VOYAGE_CODE, self.member, {"order_id": "t-v-2", "sku": "voyageNormalSize100Level1", "game_code": VOYAGE_CODE})
+        st4, body4 = self.engine.handle_spin(VOYAGE_CODE, self.member, {"order_id": "t-v-2", "sku": "voyageNormalSize10000Level1", "game_code": VOYAGE_CODE})
         self.assertEqual(st4, 400)
         self.assertEqual(body4["code"], "invalid_request")
 
     def test_cruise_free_spin_lifecycle_and_reconnect_and_lump_sum(self) -> None:
         bal_start = self.member["balance_minor"]
         self.engine.handle_set_scenario({"scenario": "free_spin"})
-        st, body = self.engine.handle_spin(CRUISE_CODE, self.member, {"order_id": "c-base-1", "sku": "cruiseNormalSize100Level1"})
+        st, body = self.engine.handle_spin(CRUISE_CODE, self.member, {"order_id": "c-base-1", "sku": "cruiseNormalSize10000Level1"})
         self.assertEqual(st, 200)
         d = body["data"]
         self.assertEqual(d["mode"], "base")
@@ -65,7 +124,7 @@ class TestMockEngine(unittest.TestCase):
         self.assertEqual(awarded, 8 + (d["scatters"] - 4) * 2)
         self.assertTrue(d["free_spin"]["active"])
         # 触发免费局时只扣 1.00 本金，暂不派主转奖金
-        self.assertEqual(self.member["balance_minor"], bal_start - 100)
+        self.assertEqual(self.member["balance_minor"], bal_start - 10_000)
 
         # 模拟退出再重连 /enter，应完整恢复免费局现场与 last_board
         st_l, _ = self.engine.handle_leave(CRUISE_CODE, self.member)
@@ -76,7 +135,7 @@ class TestMockEngine(unittest.TestCase):
         self.assertIn("last_board", body_e["data"]["free_spin"])
 
         # 免费局期间不允许换付费档位
-        st_bad, body_bad = self.engine.handle_spin(CRUISE_CODE, self.member, {"order_id": "c-bad-1", "sku": "cruiseNormalSize500Level10"})
+        st_bad, body_bad = self.engine.handle_spin(CRUISE_CODE, self.member, {"order_id": "c-bad-1", "sku": "cruiseNormalSize50000Level10"})
         self.assertEqual(st_bad, 400)
         self.assertEqual(body_bad["code"], "invalid_bet")
 
@@ -88,25 +147,26 @@ class TestMockEngine(unittest.TestCase):
             last_reply = body_f["data"]
             if i < awarded - 1:
                 self.assertTrue(last_reply["free_spin"]["active"])
-                self.assertEqual(self.member["balance_minor"], bal_start - 100)
+                self.assertEqual(self.member["balance_minor"], bal_start - 10_000)
 
         assert last_reply is not None
         self.assertFalse(last_reply["free_spin"]["active"])
         self.assertEqual(last_reply["free_spin"]["remaining_spins"], 0)
         total_win_minor = parse_minor(last_reply["free_spin"]["total_win"])
-        self.assertEqual(self.member["balance_minor"], bal_start - 100 + total_win_minor)
+        self.assertEqual(self.member["balance_minor"], bal_start - 10_000 + total_win_minor)
 
         # 整局明细应包含 1 + awarded 条单转快照，且包含投注前/结算后余额字段
         st_det, body_det = self.engine.handle_bet_detail(self.member, {"order_id": [d["order_id"]]})
         self.assertEqual(st_det, 200)
         details = body_det["data"]["details"]
         self.assertEqual(len(details), 1 + awarded)
+        self.assertTrue(all(d["snapshot_version"] == 3 for d in details))
         self.assertIn("balanceBefore", details[0]["snapshot"])
         self.assertEqual(details[-1]["snapshot"]["balanceAfter"], last_reply["balance"])
 
     def test_cruise_2500x_cap_freeze_board(self) -> None:
         self.engine.handle_set_scenario({"scenario": "capped"})
-        st, body = self.engine.handle_spin(CRUISE_CODE, self.member, {"order_id": "c-cap-1", "sku": "cruiseNormalSize100Level1"})
+        st, body = self.engine.handle_spin(CRUISE_CODE, self.member, {"order_id": "c-cap-1", "sku": "cruiseNormalSize10000Level1"})
         self.assertEqual(st, 200)
         d = body["data"]
         self.assertTrue(d.get("capped"))
@@ -120,7 +180,7 @@ class TestMockEngine(unittest.TestCase):
         self.assertEqual(GAME_IDS, {VOYAGE_CODE: 10, CRUISE_CODE: 11, GEMFALL_CODE: 15})
         self.engine.handle_set_scenario({"scenario": "no_win"})
         status, body = self.engine.handle_spin(GEMFALL_CODE, self.member, {
-            "order_id": "gemfall-filter", "sku": "gemfallNormalSize100Level1",
+            "order_id": "gemfall-filter", "sku": "gemfallNormalSize10000Level1",
         })
         self.assertEqual(status, 200)
         order_id = body["data"]["order_id"]
@@ -148,7 +208,7 @@ class TestMockEngine(unittest.TestCase):
                 free = index >= 3
                 request = {
                     "order_id": f"preview-{index}",
-                    "sku": "free" if free else "gemfallNormalSize100Level1",
+                    "sku": "free" if free else "gemfallNormalSize10000Level1",
                 }
                 self.engine.handle_set_scenario({"scenario": scenario})
                 status, body = self.engine.handle_spin(GEMFALL_CODE, self.member, request)
@@ -159,7 +219,7 @@ class TestMockEngine(unittest.TestCase):
                 self.assertEqual(retry["data"], data)
                 _, history = self.engine.handle_bet_detail(self.member, {"order_id": [data["order_id"]]})
                 detail = history["data"]["details"][-1]
-                self.assertEqual(detail["snapshot_version"], 2)
+                self.assertEqual(detail["snapshot_version"], 3)
                 spin = data["spin"]
                 stored = detail["snapshot"]["spin"]
                 for name in ("initial", "final"):
@@ -199,7 +259,7 @@ class TestMockEngine(unittest.TestCase):
             self.engine.gemfall_cfg["weights"]["base"] = {symbol: [1] * 5}
             self.engine.handle_set_scenario({"scenario": "no_win"})
             _, body = self.engine.handle_spin(GEMFALL_CODE, self.member, {
-                "order_id": f"preview-{symbol}", "sku": "gemfallNormalSize100Level1",
+                "order_id": f"preview-{symbol}", "sku": "gemfallNormalSize10000Level1",
             })
             data = body["data"]
             self.assertEqual(data["spin"]["initial"]["preview_board"], [symbol] * 5)
@@ -217,7 +277,7 @@ class TestMockEngine(unittest.TestCase):
         for count in range(1, 5):
             for mode in ("base", "free"):
                 with self.subTest(count=count, mode=mode):
-                    result = self.engine._gemfall_run_single_spin(mode, 100, f"gold_to_wild_{count}")
+                    result = self.engine._gemfall_run_single_spin(mode, 10_000, f"gold_to_wild_{count}")
                     rounds = result["cascades_snap"]
                     first = rounds[0]
                     self.assertEqual([t["to"] for t in first["transforms"]], ["W"] * count)
@@ -243,14 +303,14 @@ class TestMockEngine(unittest.TestCase):
 
         # 2. 剧本 1：big_cascade 连续 4 轮升满 [1x -> 2x -> 3x -> 5x]
         self.engine.handle_set_scenario({"scenario": "big_cascade"})
-        st_bc, body_bc = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-bc-1", "sku": "gemfallNormalSize100Level1"})
+        st_bc, body_bc = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-bc-1", "sku": "gemfallNormalSize10000Level1"})
         self.assertEqual(st_bc, 200)
         mults = [c["multiplier"] for c in body_bc["data"]["spin"]["cascades"]]
         self.assertEqual(mults, [1, 2, 3, 5])
 
         # 3. 剧本 2：wild_choice 单格 W 择高绑定 B(2路*8000+C 10000=26000 > C 2路*10000=20000)，且保留无 W 的 C(10000)，按赔率升序排列
         self.engine.handle_set_scenario({"scenario": "wild_choice"})
-        st_wc, body_wc = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-wc-1", "sku": "gemfallNormalSize100Level1"})
+        st_wc, body_wc = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-wc-1", "sku": "gemfallNormalSize10000Level1"})
         self.assertEqual(st_wc, 200)
         c0 = body_wc["data"]["spin"]["cascades"][0]
         self.assertEqual([w["symbol"] for w in c0["wins"]], ["B", "C"])
@@ -259,12 +319,12 @@ class TestMockEngine(unittest.TestCase):
         # 4. 剧本 3 & 4：retrigger（主转由 3 颗自然 S 触发 6 次免费转 + 免费内再次由 3 颗 S 追加 +6 次 = 共 12 次！）
         bal_before = self.member["balance_minor"]
         self.engine.handle_set_scenario({"scenario": "retrigger"})
-        st_tr, body_tr = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-rt-base", "sku": "gemfallNormalSize100Level1"})
+        st_tr, body_tr = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-rt-base", "sku": "gemfallNormalSize10000Level1"})
         self.assertEqual(st_tr, 200)
         tr_data = body_tr["data"]
         self.assertEqual(tr_data["free_spins_awarded"], 6)
         self.assertEqual(len(tr_data["spin"]["cascades"][0]["transforms"]), 2)
-        self.assertEqual(self.member["balance_minor"], bal_before - 100)
+        self.assertEqual(self.member["balance_minor"], bal_before - 10_000)
 
         # 第一笔免费转自动触发 Retrigger (+6 次 -> initial=6, extra=6, total=12, remaining=11)
         st_fs1, body_fs1 = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": "g-rt-fs-1", "sku": "free"})
@@ -299,7 +359,7 @@ class TestMockEngine(unittest.TestCase):
         self.assertFalse(cur["free_spin"]["active"])
         self.assertEqual(cur["free_spin"]["remaining_spins"], 0)
         total_win_minor = parse_minor(cur["free_spin"]["total_win"])
-        self.assertEqual(self.member["balance_minor"], bal_before - 100 + total_win_minor)
+        self.assertEqual(self.member["balance_minor"], bal_before - 10_000 + total_win_minor)
 
         # 关键幂等边界：末次免费转结单删状态后，用原 last_fs_oid 超时重试依然 200 原样返回，绝不误报无免费局！
         st_post, body_post = self.engine.handle_spin(GEMFALL_CODE, self.member, {"order_id": last_fs_oid, "sku": "free"})
@@ -321,7 +381,7 @@ class TestHTTPServerAndCLI(unittest.TestCase):
                 html = r.read().decode("utf-8")
                 self.assertIn("DPlay Mock 客户端", html)
             # 2. 关键静态资源（JSON 树、零基础导览、动态玩法指南、逐路与 4 拍复盘、图标贴图）均可访问
-            for asset in ("/styles.css", "/json-inspector.js", "/onboarding-guide.js", "/rule-guide.js", "/replay-studio.js", "/app.js", "/symbols.png", "/favicon.svg"):
+            for asset in ("/styles.css", "/money.js", "/json-inspector.js", "/onboarding-guide.js", "/rule-guide.js", "/replay-studio.js", "/app.js", "/symbols.png", "/favicon.svg"):
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}{asset}") as r:
                     self.assertEqual(r.status, 200)
                     self.assertGreater(len(r.read()), 0, msg=f"Empty asset: {asset}")
@@ -359,6 +419,14 @@ class TestHTTPServerAndCLI(unittest.TestCase):
             st_d, body_d = post_json("/mock-api/api/member/account/del", {"request_id": "adj-del-1", "amount": "100.00"}, auth_h)
             self.assertEqual(st_d, 200)
             self.assertEqual(body_d["data"]["balance"], "10400.00")
+            _, small = post_json("/mock-api/api/member/account/add", {"request_id": "tiny", "amount": 0.0025}, auth_h)
+            self.assertEqual(small["data"]["balance"], "10400.0025")
+            with self.assertRaises(urllib.error.HTTPError) as invalid:
+                post_json("/mock-api/api/member/account/add", {"request_id": "invalid", "amount": "0.00100"}, auth_h)
+            self.assertEqual(invalid.exception.code, 400)
+            invalid.exception.close()
+            _, retry = post_json("/mock-api/api/member/account/del", {"request_id": "valid", "amount": "0.0025"}, auth_h)
+            self.assertEqual(retry["data"]["balance"], "10400.00")
             st_rf, body_rf = post_json("/mock-api/api/member/refresh", {}, auth_h)
             self.assertEqual(st_rf, 200)
             self.assertTrue(body_rf["data"]["access_token"])
@@ -385,10 +453,14 @@ class TestHTTPServerAndCLI(unittest.TestCase):
             ["demo", "--offline", "--game", GEMFALL_CODE, "--scenario", "wild_choice"],
             ["demo", "--offline", "--game", GEMFALL_CODE, "--scenario", "retrigger"],
             ["stress", "--offline", "--game", CRUISE_CODE, "--spins", "10", "--json"],
+            ["stress", "--offline", "--game", CRUISE_CODE, "--sku", "cruiseNormalSize500Level1", "--spins", "3", "--json"],
             ["stress", "--offline", "--game", GEMFALL_CODE, "--spins", "15", "--json"],
         ):
             r = subprocess.run([sys.executable, cli, *sub], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, msg=f"CLI failed for {sub}: {r.stdout}\n{r.stderr}")
+
+            if "--sku" in sub:
+                self.assertEqual(json.loads(r.stdout)["total_bet"], "0.15")
 
     def test_frontend_js_syntax_and_gemfall_5beat_replay_logic(self) -> None:
         node_bin = shutil.which("node")
@@ -398,10 +470,10 @@ class TestHTTPServerAndCLI(unittest.TestCase):
             self.skipTest("neither node nor macOS jsc installed")
 
         web_dir = os.path.join(ROOT, "web")
-        js_files = ["json-inspector.js", "onboarding-guide.js", "rule-guide.js", "replay-studio.js", "app.js"]
+        js_files = ["money.js", "json-inspector.js", "onboarding-guide.js", "rule-guide.js", "replay-studio.js", "app.js"]
 
         # 构造 Node 与 macOS WebKit JavaScriptCore (jsc) 通用的纯 JS 自检脚本：
-        # 1) 对全部 5 个前端 JS 文件执行 new Function 语法编译校验（零语法错误）
+        # 1) 对全部前端 JS 文件执行 new Function 语法编译校验（零语法错误）
         # 2) 检验符号隔离、五拍回放中的金边转 W 与历史转 S、公式不二次乘倍率
         shared_assert_js = r"""
 var rs = window.DPlayReplayStudio;
@@ -537,7 +609,7 @@ if (typeof performance === 'undefined') globalThis.performance = {now: Date.now}
             for jf in js_files:
                 with open(os.path.join(web_dir, jf), encoding="utf-8") as fp:
                     src = fp.read()
-                # 先对所有 5 个文件（含 app.js）做严格语法编译检查并加载执行
+                # 先对所有文件（含 app.js）做严格语法编译检查并加载执行
                 tf.write(f"new Function({json.dumps(src)});\n")
                 tf.write(src + "\n")
             tf.write(shared_assert_js + "\n")
